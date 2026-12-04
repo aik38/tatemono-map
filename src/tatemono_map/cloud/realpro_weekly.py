@@ -464,7 +464,7 @@ def execute(store, work, *, companies=None, cycle, source_commit, commit=False, 
                 'zero_companies': sum(r['status']=='verified_empty' for r in results),
                 'quarantined_companies': sum(r.get('analysis_status')=='quarantined_pdf' for r in results)}
     manifest_ref = save_json(store, work, f'private-runs/{run}/realpro-acquisition-manifest.json', manifest)
-    verified_empty = [r for r in results if r['status'] == 'verified_empty' and r.get('company_label')]
+    verified_empty = [r for r in results if r['status'] == 'verified_empty' and (r.get('company_label') or r.get('acquired_at'))]
     if not inputs and not verified_empty:
         if manifest['deferred_companies']:
             return {**manifest, 'status': 'continuation_required'}

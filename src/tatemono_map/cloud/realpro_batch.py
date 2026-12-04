@@ -155,9 +155,22 @@ def update_batch(master, inputs, work, run, baseline, *, public_preservation_pro
     totals=Counter(); results=[]; affected=set(); changed_scopes={}; parsed_total=0
     groups=defaultdict(list)
     for item in inputs:groups[item['metadata']['company']].append(item)
-    labels = Counter(r.get('company_label') for r in verified_empty)
-    empty_companies = {r['company_label']: r for r in verified_empty
-                       if r.get('company_label') and labels[r['company_label']] == 1}
+    empty_companies = {}
+    if verified_empty:
+        # Catalog labels often differ from the PDF's verified office title.
+        # Recover the exact former scope from the immutable automated PDF path.
+        with connect(master) as c:
+            for receipt in verified_empty:
+                company_id = receipt.get('company_id', '')
+                companies = set()
+                if re.fullmatch(r'\d+', company_id):
+                    companies = {company for (company,) in c.execute("""
+                        SELECT DISTINCT company FROM realpro_pdf_inputs
+                        WHERE json_extract(original_ref, '$.object') =
+                            'private-inputs/realpro/originals/' || sha256 || '/realpro-' || ? || '.pdf'
+                    """, (company_id,)) if 'realpro:batch:' + digest(company)[:32] in snapshots}
+                if len(companies) == 1:
+                    empty_companies[companies.pop()] = receipt
     for company in empty_companies:
         groups.setdefault(company, [])
     for company,items in sorted(groups.items()):

@@ -142,11 +142,13 @@ def test_verified_company_replaces_latest_snapshot_without_erasing_history(maste
     from tatemono_map.normalize.effective_rentals import effective_rentals
 
     baseline = initialize(master, tmp_path)
-    company = item([])['metadata']['company']
+    company_id = '12345'
 
     def run(cycle, count, rent=5.5, *, complete=True):
         data = item([{'room': str(101 + i), 'rent_man': rent} for i in range(count)])
         data['complete_company'] = complete
+        sha = data['metadata']['sha256']
+        data['metadata']['gcs_ref'] = {'object': f'private-inputs/realpro/originals/{sha}/realpro-{company_id}.pdf'}
         return update_batch(master, [data], tmp_path, cycle, baseline, cycle=cycle)
 
     def current():
@@ -165,7 +167,7 @@ def test_verified_company_replaces_latest_snapshot_without_erasing_history(maste
     run('c', 15)
     assert len(current()) == 15
     zero = update_batch(master, [], tmp_path, 'zero', baseline, cycle='zero',
-                        verified_empty=[{'company_label': company}])
+                        verified_empty=[{'company_id': company_id, 'company_label': '別表記の営業所'}])
     assert zero['updated_scopes'] == 1 and not current()
     assert zero['company_results'][0]['confirmed_zero']
     from tatemono_map.cloud.fetch_public import validate_collection_proof
