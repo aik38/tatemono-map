@@ -1,6 +1,7 @@
 """One private-row selection contract for aggregation and rendering."""
 from __future__ import annotations
 import re
+from datetime import date
 import unicodedata
 
 
@@ -28,6 +29,16 @@ def canonical_key(value, aliases):
         value = aliases[value]
     return value
 
+
+
+def _acquisition_date(value):
+    match = re.search(r"(?<![0-9])([0-9]{4})[-/]?([0-9]{2})[-/]?([0-9]{2})(?![0-9])", value or "")
+    if match:
+        try:
+            return date(*map(int, match.groups()))
+        except ValueError:
+            pass
+    return None
 
 def effective_rentals(conn, diagnostics=None):
     metrics = diagnostics if diagnostics is not None else {}
@@ -66,42 +77,48 @@ def effective_rentals(conn, diagnostics=None):
         if row['building_key']:
             row['building_key'] = canonical_key(row['building_key'], aliases)
             grouped.setdefault(row['building_key'], []).append(row)
-    # A managed provider remains authoritative after its last room closes.
-    # Derive known building coverage from the existing scope history and
-    # reviewed legacy ownership, restricted to currently managed scopes.
-    closed_provider_ranks = {}
-    for building, source in conn.execute("""
-        SELECT DISTINCT l.building_key,l.source_kind
+    # An absent upper-provider room cannot revive an older lower-provider ad.
+    # Only a newer, dated and complete active snapshot supplies that evidence.
+    # Past building coverage alone cannot suppress a current lower-provider ad.
+    coverage = {}
+    for building, source, snapshot in conn.execute("""
+        SELECT DISTINCT l.building_key,l.source_kind,current.snapshot_key
         FROM current_ingest_snapshots s
         JOIN ingest_runs current ON current.id=s.ingest_run_id
-        JOIN ingest_runs history ON history.source=s.source
+        JOIN ingest_runs history ON history.source=s.source AND history.id<>current.id
         JOIN listings l ON l.ingest_run_id=history.id
         WHERE s.source LIKE 'ulucks:%'
            OR (s.source LIKE 'realpro:batch:%' AND current.snapshot_key LIKE 'verified:%')
         UNION
-        SELECT DISTINCT l.building_key,l.source_kind
+        SELECT DISTINCT l.building_key,l.source_kind,current.snapshot_key
         FROM cloud_baseline_ownership o
         JOIN current_ingest_snapshots s ON s.source=o.scope_key
+        JOIN ingest_runs current ON current.id=s.ingest_run_id
         JOIN listings l ON l.listing_key=o.listing_key
         WHERE s.source LIKE 'ulucks:%'
     """):
-        if building and source in ranks:
-            building = canonical_key(building, aliases)
+        observed = _acquisition_date(snapshot)
+        if building and source in ranks and observed:
+            known = coverage.setdefault(canonical_key(building, aliases), {})
             rank = ranks[source]
-            closed_provider_ranks[building] = min(rank, closed_provider_ranks.get(building, rank))
+            known[rank] = max(observed, known.get(rank, observed))
+    run_dates = {run: _acquisition_date(key) for run, key in conn.execute(
+        "SELECT id,snapshot_key FROM ingest_runs")}
     selected = []
     for building, items in grouped.items():
-        # Existing policy is building-wide, not a merge of individual fields.
-        available = [ranks[r['source_kind']] for r in items if r['source_kind'] in ranks]
-        # A ranked provider wins for the entire canonical building, even when
-        # legacy unranked rows coexist. Never add a lower provider's rooms or
-        # fill a winner's missing numeric terms from another provider.
-        if building in closed_provider_ranks:
-            available.append(closed_provider_ranks[building])
-        best = min(available) if available else None
-        winners=[r for r in items if best is None or ranks.get(r['source_kind']) == best]
-        for row in winners:
-            selected.append(row)
+        observations = coverage.get(building, {})
+        eligible = []
+        for row in items:
+            observed = run_dates.get(row['ingest_run_id']) or _acquisition_date(row.get('updated_at'))
+            rank = ranks.get(row['source_kind'])
+            if rank is not None and observed and any(
+                upper_rank < rank and observed < cutoff for upper_rank, cutoff in observations.items()
+            ):
+                continue
+            eligible.append(row)
+        # Active offers still use the existing building-wide provider priority.
+        best = min((ranks[r['source_kind']] for r in eligible if r['source_kind'] in ranks), default=None)
+        selected.extend(r for r in eligible if best is None or ranks.get(r['source_kind']) == best)
     # Deduplicate only explicit, literally equivalent units. Never collapse
     # anonymous offers by rent, area or layout. Keep one complete source row.
     units = {}

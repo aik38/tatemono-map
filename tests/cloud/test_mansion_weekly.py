@@ -97,3 +97,22 @@ def test_mansion_verified_zero_retires_rentals_and_preserves_unverified_scope(tm
         assert not effective_rentals(conn)
         assert conn.execute("SELECT COUNT(*) FROM listings").fetchone()[0] == 10
         assert conn.execute("SELECT COUNT(*) FROM buildings").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("lower_cycle,expected", [
+    ("week-20261126", 0),
+    ("week-20261203", 10),
+    ("week-20261210", 10),
+    ("unknown-cycle", 10),
+])
+def test_closed_upper_scope_only_suppresses_provably_older_offers(tmp_path, lower_cycle, expected):
+    _, conn = priority_db(tmp_path, counts=(5, 0, 10), legacy=False)
+    with conn:
+        conn.execute("UPDATE ingest_runs SET source='ulucks:test' WHERE id=1")
+        conn.execute("DELETE FROM current_ingest_snapshots WHERE source='ulucks'")
+        conn.execute("UPDATE ingest_runs SET snapshot_key=? WHERE id=3", (lower_cycle,))
+        conn.execute("INSERT INTO ingest_runs(id,source,snapshot_key,status) VALUES (4,'ulucks:test','20261203T050000Z-abc','completed')")
+        conn.execute("INSERT INTO current_ingest_snapshots(source,ingest_run_id) VALUES ('ulucks:test',4)")
+    rows = effective_rentals(conn)
+    assert len(rows) == expected
+    assert all(row["source_kind"] == "mansion_review_chintai" for row in rows)
