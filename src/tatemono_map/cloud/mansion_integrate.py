@@ -97,7 +97,8 @@ def update(master,acquisition,work,run,baseline):
                               (scope, snapshot_key, 'completed')).fetchone()
         if prior and kind == 'chintai':
             totals['duplicate'] += len(rows)
-            scope_results.append({'scope_key': scope, 'status': result['status'], 'parsed_rows': len(rows),
+            scope_results.append({'scope_key': scope, 'municipality': name, 'kind': kind,
+                                  'status': result['status'], 'parsed_rows': len(rows),
                                   'row_counts': {'duplicate': len(rows)}, 'ingest_run_id': prior[0]})
             continue
         with connect(master) as c:

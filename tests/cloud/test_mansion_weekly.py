@@ -67,3 +67,33 @@ def test_mr_sale_successful_zero_expires_only_its_owned_history(tmp_path):
 def test_error_page_is_not_zero():
     with pytest.raises(ValueError,match='wrong_municipality'):
         page_info('<h1>Server error</h1>','chintai','1616','北九州市門司区')
+
+
+def test_mansion_verified_zero_retires_rentals_and_preserves_unverified_scope(tmp_path):
+    from tatemono_map.cloud.mansion_integrate import update
+    from tatemono_map.cloud.public_db import export_public
+
+    master, conn = priority_db(tmp_path, counts=(0, 0, 10), legacy=False)
+    conn.close()
+    rebuild(str(master))
+    baseline = tmp_path / "baseline.sqlite3"
+    export_public(master, baseline)
+    scope = {"kind": "chintai", "municipality": "北九州市門司区", "city_id": "1616", "rows": []}
+
+    failed = {"cycle": "failed", "originals": [], "results": [{**scope, "status": "failed"}]}
+    update(master, failed, tmp_path, "failed", baseline)
+    with connect(master) as conn:
+        assert len(effective_rentals(conn)) == 10
+
+    complete = {"cycle": "zero", "originals": [], "results": [
+        {**scope, "status": "success", "buildings": 0,
+         "pages": [{"page": 1, "max_page": 1, "total": 0, "cards": 0}]}
+    ]}
+    update(master, complete, tmp_path, "zero", baseline)
+    retry = update(master, complete, tmp_path, "retry", baseline)
+    assert retry["scope_results"][0]["kind"] == "chintai"
+    assert retry["scope_results"][0]["municipality"] == "北九州市門司区"
+    with connect(master) as conn:
+        assert not effective_rentals(conn)
+        assert conn.execute("SELECT COUNT(*) FROM listings").fetchone()[0] == 10
+        assert conn.execute("SELECT COUNT(*) FROM buildings").fetchone()[0] == 1
