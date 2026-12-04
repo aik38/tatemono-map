@@ -222,16 +222,10 @@ def update_master(master: Path, pdfs: list[Path], expected_rows: int, config: di
         # a change to the other attribute. Preserve the two values separately.
         canonical = {row[0]: tuple(row[1:]) for row in conn.execute("SELECT building_id, canonical_name, canonical_address FROM buildings")}
         _prepare_scope(conn, config, key)
-        previous = conn.execute("SELECT COUNT(*) FROM listings WHERE ingest_run_id=(SELECT ingest_run_id FROM current_ingest_snapshots WHERE source=?)", (key,)).fetchone()[0]
         previous_buildings = {row[0] for row in conn.execute("SELECT DISTINCT building_key FROM listings WHERE ingest_run_id=(SELECT ingest_run_id FROM current_ingest_snapshots WHERE source=?)", (key,))}
         for old_scope in retired:
             previous_buildings.update(row[0] for row in conn.execute('SELECT DISTINCT building_key FROM listings WHERE ingest_run_id=(SELECT ingest_run_id FROM current_ingest_snapshots WHERE source=?)',(old_scope,)))
         previous_buildings.update(row[0] for row in conn.execute("SELECT DISTINCT l.building_key FROM listings l JOIN cloud_baseline_ownership o ON o.listing_key=l.listing_key WHERE o.scope_key=?", (key,)))
-        if previous and not empty and expected_rows < previous * (1 - float(config.get("max_drop_ratio", 0.25))):
-            raise CollectionError("scope_row_count_drop_exceeds_limit")
-        # Initial company ownership comes from the reviewed private baseline list.
-        if not previous and not empty and config["baseline_listing_keys"] and expected_rows < len(config["baseline_listing_keys"]) * (1 - float(config.get("max_drop_ratio", 0.25))):
-            raise CollectionError("baseline_row_count_drop_exceeds_limit")
         preserved = preservation_state(conn)
         others = {r[0]: r[1] for r in conn.execute('SELECT source,ingest_run_id FROM current_ingest_snapshots WHERE source<>?', (key,)) if r[0] not in retired}
     report = ingest_master_import_csv(str(master), str(csv_path), source="ulucks", snapshot_source=key, snapshot_key=run_id, auto_seed_high_confidence=bool(config.get("auto_seed_high_confidence", False)), ulucks_full_area=wide, collection_company=config['company_id'], row_anomalies=anomalies)

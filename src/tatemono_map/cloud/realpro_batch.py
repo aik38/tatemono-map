@@ -143,7 +143,7 @@ def _schema(c):
         acquired_at TEXT, PRIMARY KEY(scope_key,semantic_hash))''')
 
 
-def update_batch(master, inputs, work, run, baseline, *, public_preservation_proof=False):
+def update_batch(master, inputs, work, run, baseline, *, public_preservation_proof=False, cycle=None, verified_empty=()):
     validate_master(master)
     with connect(master) as c:
         _schema(c)
@@ -155,6 +155,11 @@ def update_batch(master, inputs, work, run, baseline, *, public_preservation_pro
     totals=Counter(); results=[]; affected=set(); changed_scopes={}; parsed_total=0
     groups=defaultdict(list)
     for item in inputs:groups[item['metadata']['company']].append(item)
+    labels = Counter(r.get('company_label') for r in verified_empty)
+    empty_companies = {r['company_label']: r for r in verified_empty
+                       if r.get('company_label') and labels[r['company_label']] == 1}
+    for company in empty_companies:
+        groups.setdefault(company, [])
     for company,items in sorted(groups.items()):
         scope='realpro:batch:'+digest(company)[:32]
         rows=[]; invalid={}; exclusions={}; duplicates={}
@@ -198,8 +203,29 @@ def update_batch(master, inputs, work, run, baseline, *, public_preservation_pro
         valid=[r for r in rows if r['evidence_id'] not in invalid.keys()|exclusions.keys()|duplicates.keys()]
         semantic=digest(sorted(digest({k:r.get(k) for k in TERMS}) for r in valid))
         acquired=max((i['metadata']['acquired_at'] or '' for i in items),default='')
+        complete = bool(cycle and (
+            (not items and company in empty_companies)
+            or (len(items) == 1 and items[0].get('complete_company') and not items[0]['errors'])
+        ))
         with connect(master) as c:
-            seen=c.execute('SELECT ingest_run_id FROM realpro_company_batches WHERE scope_key=? AND semantic_hash=?',(scope,semantic)).fetchone()
+            if not items:
+                # The agreed company label must identify an exact existing PDF scope.
+                if scope not in snapshots:
+                    continue
+                acquired = empty_companies[company].get('acquired_at') or ''
+            current = c.execute('SELECT snapshot_key FROM ingest_runs WHERE id=?',
+                                (snapshots.get(scope),)).fetchone()
+            key = f"verified:{cycle}:{semantic}" if complete else f"batch:{semantic}:{snapshots.get(scope)}"
+            seen = c.execute(
+                'SELECT ingest_run_id FROM realpro_company_batches WHERE scope_key=? AND semantic_hash=?',
+                (scope,semantic)).fetchone()
+            already_processed = complete and c.execute(
+                'SELECT 1 FROM ingest_runs WHERE source=? AND snapshot_key=? AND status=?',
+                (scope, key, 'completed')).fetchone()
+            seen = bool(already_processed or (current and (
+                current[0] == key or
+                (not complete and seen and seen[0] == snapshots.get(scope))
+            )))
             old=c.execute('''SELECT DISTINCT l.listing_key,l.building_key,l.room_label FROM listings l
                 JOIN ingest_runs r ON r.id=l.ingest_run_id WHERE l.source_kind='realpro' AND
                 ((r.source=? AND l.ingest_run_id IN (SELECT ingest_run_id FROM current_ingest_snapshots))
@@ -207,18 +233,33 @@ def update_batch(master, inputs, work, run, baseline, *, public_preservation_pro
                 ON h.scope_key=s.source AND h.ingest_run_id=s.ingest_run_id
                 WHERE h.listing_key=l.listing_key AND h.scope_key=?))''',(scope,scope)).fetchall()
         if seen:
-            company_result={'company':company,'status':'duplicate_content','parsed_rows':len(rows),'ingest_run_id':seen[0]}
+            company_result={'company':company,'status':'duplicate_content','parsed_rows':len(rows),'ingest_run_id':snapshots.get(scope)}
             totals['duplicate']+=len(rows)
-        elif not valid:
+        elif not valid and not (complete and len(exclusions) == len(rows)):
             for r in rows:totals['anomaly' if r['evidence_id'] in invalid else 'duplicate' if r['evidence_id'] in duplicates else 'held']+=1
             company_result={'company':company,'status':'private_no_valid_rows','parsed_rows':len(rows),
                 'outside_fukuoka':len(exclusions),'row_results':[
                     {'evidence_id':r['evidence_id'],'reason':invalid.get(r['evidence_id']) or exclusions.get(r['evidence_id']) or duplicates.get(r['evidence_id'])} for r in rows]}
         else:
             csv=work/('import-'+digest(company)[:12]+'.csv')
-            write_master_import_csv(pd.DataFrame(valid),csv)
+            # Keep reused PDF bytes linked to their original acquisition while
+            # giving each snapshot its own immutable importer evidence.
+            for row in rows:
+                evidence = row['evidence_id']
+                scoped = f"{evidence}#snapshot={key}"
+                for decisions in (invalid, exclusions, duplicates):
+                    if evidence in decisions:
+                        decisions[scoped] = decisions.pop(evidence)
+                row['evidence_id'] = scoped
+            if valid:
+                write_master_import_csv(pd.DataFrame(valid),csv)
+            else:
+                from tatemono_map.building_registry.ingest_master_import import MASTER_COLUMNS
+                import csv as csv_module
+                with csv.open('w', encoding='utf-8-sig', newline='') as stream:
+                    csv_module.writer(stream).writerow(MASTER_COLUMNS)
             imported=ingest_master_import_csv(str(master),str(csv),source='realpro',snapshot_source=scope,
-                snapshot_key=semantic,auto_seed_high_confidence=True,strict_name_match=True,exact_name_match=True)
+                snapshot_key=key,auto_seed_high_confidence=True,strict_name_match=True,exact_name_match=True)
             counts=Counter(); retained=0
             with connect(master) as c:
                 offers={r['listing_key']:dict(r) for r in c.execute('SELECT * FROM listings WHERE ingest_run_id=?',(imported.ingest_run_id,))}
@@ -250,10 +291,13 @@ def update_batch(master, inputs, work, run, baseline, *, public_preservation_pro
                     c.execute('INSERT INTO cloud_collection_rows VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',(
                         scope,imported.ingest_run_id,e,company,review_key(scope,row['building_name'],row['address'],row['room']),classification,
                         offer['building_key'] if offer else None,row['room'],json.dumps(row,ensure_ascii=False),reason,'[]',offer['listing_key'] if offer else None))
-                # A batch is not a company-wide deletion instruction. Retain
-                # every previously known unit absent from the new supplied PDF.
+                if complete:
+                    from tatemono_map.cloud.partial import retain_pending
+                    retained = retain_pending(c, scope, (), imported.ingest_run_id,
+                                              work/'review-rows.private.csv', source='realpro')
                 for listing,building,room in old:
-                    if (canonical_key(building,aliases),literal_room(room)) not in fresh:
+                    affected.add(canonical_key(building, aliases))
+                    if not complete and (canonical_key(building,aliases),literal_room(room)) not in fresh:
                         c.execute('INSERT OR IGNORE INTO cloud_retained_listings VALUES (?,?,?,?)',(listing,scope,imported.ingest_run_id,'not_observed_in_supplied_pdf'))
                         retained+=1
                 for listing,building,room in c.execute('''SELECT listing_key,building_key,room_label FROM listings
@@ -261,12 +305,18 @@ def update_batch(master, inputs, work, run, baseline, *, public_preservation_pro
                     if (canonical_key(building,aliases),literal_room(room)) in fresh:
                         c.execute('INSERT OR IGNORE INTO cloud_unit_overlaps VALUES (?,?,?)',(listing,scope,imported.ingest_run_id))
                 set_current_snapshot(c,scope,imported.ingest_run_id)
-                c.execute('INSERT INTO realpro_company_batches VALUES (?,?,?,?)',(scope,semantic,imported.ingest_run_id,acquired))
+                c.execute('''INSERT INTO realpro_company_batches VALUES (?,?,?,?)
+                    ON CONFLICT(scope_key,semantic_hash) DO UPDATE SET
+                    ingest_run_id=excluded.ingest_run_id, acquired_at=excluded.acquired_at''',
+                    (scope,semantic,imported.ingest_run_id,acquired))
                 affected.update(r['building_key'] for r in accepted.values())
                 changed_scopes[scope]=imported.ingest_run_id
             totals.update(counts)
             company_result={'company':company,'status':'integrated_private_candidate','parsed_rows':len(rows),
-                'row_counts':dict(counts),'outside_fukuoka':len(exclusions),'retained':retained,'ingest_run_id':imported.ingest_run_id}
+                'row_counts':dict(counts),'outside_fukuoka':len(exclusions),'retained':retained,
+                'complete_company':complete,'confirmed_zero':complete and len(exclusions) == len(rows),'ingest_run_id':imported.ingest_run_id}
+        if not items:
+            results.append(company_result)
         for item in items:
             m=item['metadata']
             result={**company_result,'filename':m['filename'],'sha256':m['sha256'],'pages':m['pages'],
@@ -314,7 +364,7 @@ def update_batch(master, inputs, work, run, baseline, *, public_preservation_pro
         for key,address in c.execute('SELECT building_id,canonical_address FROM buildings'):
             if key not in previous and area=='kitakyushu' and not municipality_of(address):raise ValueError('public_geography_leak')
     if sum(totals.values())!=parsed_total:raise ValueError('batch_accounting_failed')
-    if not proof and totals['accepted_new']+totals['accepted_existing']:
+    if not proof and (totals['accepted_new'] + totals['accepted_existing'] or (changed_scopes and cycle)):
         if not public_preservation_proof:raise ValueError('no_public_realpro_proof')
         # Automated Fukuoka collection can change only non-public municipalities.
         # Reuse the existing public preservation proof; never widen public scope.
@@ -325,7 +375,7 @@ def update_batch(master, inputs, work, run, baseline, *, public_preservation_pro
         'row_counts':dict(totals),'new_buildings':after['buildings']-before['buildings'],'counts_before':before,'counts_after':after,
         'pdf_count':len(inputs),'pdf_pages':sum(i['metadata']['pages'] for i in inputs),'public_counts':public_counts,
         'publication_area':area,'adopted_qc':adopted_qc,'historical_rows_preserved':True,'other_snapshots_preserved':True,'ulucks_preserved':True,
-        'proof':proof,'company_results':results,'processed_at':datetime.now(timezone.utc).isoformat()}
+        'proof':proof,'updated_scopes':len(changed_scopes),'company_results':results,'processed_at':datetime.now(timezone.utc).isoformat()}
 
 
 

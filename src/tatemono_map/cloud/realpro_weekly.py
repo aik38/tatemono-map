@@ -188,7 +188,7 @@ def verify_web(head, *, timeout=5400):
     raise CollectionError('realpro_public_web_sync_pending')
 
 
-def integrate(store, inputs, work, run, source_commit, manifest_ref, newly_acquired):
+def integrate(store, inputs, work, run, source_commit, manifest_ref, newly_acquired, *, cycle=None, verified_empty=()):
     # Reuse production parser / importer / QC / publication scope without forks.
     from tatemono_map.cloud.realpro_batch import backup_current, update_batch, preserve_ulucks_catalog
     with store.collection_lease(run):
@@ -202,7 +202,7 @@ def integrate(store, inputs, work, run, source_commit, manifest_ref, newly_acqui
                 known = {r[0] for r in c.execute('SELECT sha256 FROM realpro_pdf_inputs')} if exists else set()
             new_quarantine_hashes = quarantine_hashes - known
         report = update_batch(work/'master.sqlite3', inputs, work, run, work/'baseline.sqlite3',
-                              public_preservation_proof=True)
+                              public_preservation_proof=True, cycle=cycle, verified_empty=verified_empty)
         report.update(original_manifest_ref=manifest_ref, backup_refs=backups,
                       newly_acquired_pdf_count=newly_acquired, collection_mode='automated_realpro_pdf_batch',
                       quarantined_pdf_count=len(quarantine_hashes),
@@ -213,7 +213,7 @@ def integrate(store, inputs, work, run, source_commit, manifest_ref, newly_acqui
             report['proof'] = public_proof(work/'public.sqlite3', set())
         save_json(store, work, f'private-runs/{run}/realpro-report.json', report)
         counts = {k: report[k] for k in ('parsed_rows', 'row_counts', 'counts_before', 'counts_after', 'public_counts', 'pdf_count', 'pdf_pages')}
-        if not report['attached_rows'] and not new_quarantine_hashes:
+        if not report.get('updated_scopes', report['attached_rows']) and not new_quarantine_hashes:
             return {'status': 'no_new_content', 'head': head, **counts}
         committed = commit_release(store, work, run, generation, report, source_commit)
         return {'status': 'committed', 'head': committed, **counts}
@@ -349,6 +349,7 @@ def company_worker(config):
                 # This is a completed acquisition, not a transport failure.
                 result['analysis_status'] = 'quarantined_pdf' if item['errors'] else 'verified'
                 result['parser_errors'] = list(item['errors'])
+                item['complete_company'] = bool(receipt.get('regions') and receipt.get('town_codes') and not item['errors'])
                 item['metadata']['gcs_ref'] = receipt['pdf']
                 item['metadata']['analysis_ref'] = analysis_ref
                 (work/'verified-item.json').write_text(json.dumps(item, ensure_ascii=False))
@@ -358,6 +359,8 @@ def company_worker(config):
                 # Never print provider exception strings: they may contain session URLs.
                 code = str(exc) if isinstance(exc, CollectionError) and re.fullmatch(r'[a-z0-9_]+', str(exc)) else type(exc).__name__
                 result.update(status='verified_empty' if code == 'realpro_no_published_properties' else 'failed', failure_code=code)
+                if result['status'] == 'verified_empty':
+                    result['acquired_at'] = datetime.now(timezone.utc).isoformat()
                 result['failure_location'] = [dict(file=Path(f.filename).name, line=f.lineno, function=f.name)
                                               for f in traceback.extract_tb(exc.__traceback__)[-4:]]
 
@@ -461,7 +464,8 @@ def execute(store, work, *, companies=None, cycle, source_commit, commit=False, 
                 'zero_companies': sum(r['status']=='verified_empty' for r in results),
                 'quarantined_companies': sum(r.get('analysis_status')=='quarantined_pdf' for r in results)}
     manifest_ref = save_json(store, work, f'private-runs/{run}/realpro-acquisition-manifest.json', manifest)
-    if not inputs:
+    verified_empty = [r for r in results if r['status'] == 'verified_empty' and r.get('company_label')]
+    if not inputs and not verified_empty:
         if manifest['deferred_companies']:
             return {**manifest, 'status': 'continuation_required'}
         if manifest['failed_companies']:
@@ -473,7 +477,8 @@ def execute(store, work, *, companies=None, cycle, source_commit, commit=False, 
         return result
     if not commit:
         return {**manifest, 'status': 'acquired_verified'}
-    result = integrate(store, inputs, work, run, source_commit, manifest_ref, newly_acquired)
+    result = integrate(store, inputs, work, run, source_commit, manifest_ref, newly_acquired,
+                       cycle=cycle, verified_empty=verified_empty)
     result.update(acquisition_run_id=run, cycle=cycle, catalog_count=len(catalog),
                   named_companies=manifest['named_companies'], failed_companies=manifest['failed_companies'],
                   deferred_companies=manifest['deferred_companies'], zero_companies=manifest['zero_companies'],

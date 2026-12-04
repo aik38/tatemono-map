@@ -66,13 +66,38 @@ def effective_rentals(conn, diagnostics=None):
         if row['building_key']:
             row['building_key'] = canonical_key(row['building_key'], aliases)
             grouped.setdefault(row['building_key'], []).append(row)
+    # A managed provider remains authoritative after its last room closes.
+    # Derive known building coverage from the existing scope history and
+    # reviewed legacy ownership, restricted to currently managed scopes.
+    closed_provider_ranks = {}
+    for building, source in conn.execute("""
+        SELECT DISTINCT l.building_key,l.source_kind
+        FROM current_ingest_snapshots s
+        JOIN ingest_runs current ON current.id=s.ingest_run_id
+        JOIN ingest_runs history ON history.source=s.source
+        JOIN listings l ON l.ingest_run_id=history.id
+        WHERE s.source LIKE 'ulucks:%'
+           OR (s.source LIKE 'realpro:batch:%' AND current.snapshot_key LIKE 'verified:%')
+        UNION
+        SELECT DISTINCT l.building_key,l.source_kind
+        FROM cloud_baseline_ownership o
+        JOIN current_ingest_snapshots s ON s.source=o.scope_key
+        JOIN listings l ON l.listing_key=o.listing_key
+        WHERE s.source LIKE 'ulucks:%'
+    """):
+        if building and source in ranks:
+            building = canonical_key(building, aliases)
+            rank = ranks[source]
+            closed_provider_ranks[building] = min(rank, closed_provider_ranks.get(building, rank))
     selected = []
-    for items in grouped.values():
+    for building, items in grouped.items():
         # Existing policy is building-wide, not a merge of individual fields.
         available = [ranks[r['source_kind']] for r in items if r['source_kind'] in ranks]
         # A ranked provider wins for the entire canonical building, even when
         # legacy unranked rows coexist. Never add a lower provider's rooms or
         # fill a winner's missing numeric terms from another provider.
+        if building in closed_provider_ranks:
+            available.append(closed_provider_ranks[building])
         best = min(available) if available else None
         winners=[r for r in items if best is None or ranks.get(r['source_kind']) == best]
         for row in winners:
