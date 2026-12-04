@@ -136,3 +136,44 @@ def test_realpro_release_preserves_verified_ulucks_census_reference():
     invalid={'run_id':new_run,'report':head['report']}
     with pytest.raises(ValueError,match='previous_company_catalog_reference_invalid'):
         preserve_ulucks_catalog(Store(),invalid,new_run,{})
+
+
+def test_verified_company_replaces_latest_snapshot_without_erasing_history(master, tmp_path):
+    from tatemono_map.normalize.effective_rentals import effective_rentals
+
+    baseline = initialize(master, tmp_path)
+    company_id = '12345'
+
+    def run(cycle, count, rent=5.5, *, complete=True):
+        data = item([{'room': str(101 + i), 'rent_man': rent} for i in range(count)])
+        data['complete_company'] = complete
+        sha = data['metadata']['sha256']
+        data['metadata']['gcs_ref'] = {'object': f'private-inputs/realpro/originals/{sha}/realpro-{company_id}.pdf'}
+        return update_batch(master, [data], tmp_path, cycle, baseline, cycle=cycle)
+
+    def current():
+        with connect(master) as conn:
+            target = conn.execute("SELECT building_id FROM buildings WHERE canonical_name='新規正確マンション'").fetchone()[0]
+            return {row['room_label']: row['rent_yen'] for row in effective_rentals(conn)
+                    if row['source_kind'] == 'realpro' and row['building_key'] == target}
+
+    run('a', 50)
+    assert len(current()) == 50
+    run('partial', 12, complete=False)
+    assert len(current()) == 50
+    run('b', 12, 6.5)
+    assert current() == {str(i): 65000 for i in range(101, 113)}
+    assert run('b', 12, 6.5)['updated_scopes'] == 0
+    run('c', 15)
+    assert len(current()) == 15
+    zero = update_batch(master, [], tmp_path, 'zero', baseline, cycle='zero',
+                        verified_empty=[{'company_id': company_id, 'company_label': '別表記の営業所'}])
+    assert zero['updated_scopes'] == 1 and not current()
+    assert zero['company_results'][0]['confirmed_zero']
+    from tatemono_map.cloud.fetch_public import validate_collection_proof
+    validate_collection_proof(zero)
+    run('a-again', 50)
+    assert len(current()) == 50
+    with readonly(master) as conn:
+        assert conn.execute('''SELECT COUNT(*) FROM listings l JOIN buildings b ON b.building_id=l.building_key
+            WHERE l.source_kind='realpro' AND b.canonical_name='新規正確マンション' ''').fetchone()[0] == 139

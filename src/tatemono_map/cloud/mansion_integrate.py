@@ -64,6 +64,66 @@ def master_row(row,evidence,now):
     return r
 
 
+
+def reconcile_rental_scope(conn, scope, name, run, observations, accepted,
+                           reasons, bindings, aliases, buildings, complete):
+    fresh = {(canonical_key(row['building_key'], aliases), room_identity(row['room_label']))
+             for row in accepted.values()}
+    fresh_buildings = {building for building, _ in fresh}
+    fresh_urls = {observations[evidence]['source_url'] for evidence in accepted}
+    pending_by_building = defaultdict(list)
+    pending_by_name = defaultdict(list)
+    pending_by_address = defaultdict(list)
+    pending_urls = set()
+    unknown_rooms = set()
+    if complete:
+        for evidence, row in observations.items():
+            if evidence in accepted or reasons.get(evidence) == 'duplicate_advertisement':
+                continue
+            room = room_identity(row['room'])
+            if row['source_url']:
+                pending_urls.add(row['source_url'])
+            binding = bindings.get(row['building_url'])
+            if binding:
+                pending_by_building[canonical_key(binding[0], aliases)].append(room)
+                continue
+            identity = normalize_building_input(row['building_name'], row['address'])
+            if identity.normalized_name:
+                pending_by_name[identity.normalized_name].append(room)
+            if identity.normalized_address:
+                pending_by_address[identity.normalized_address].append(room)
+            if not identity.normalized_name and not identity.normalized_address:
+                unknown_rooms.add(room)
+
+    affected = set()
+    rows = conn.execute("""SELECT l.listing_key,l.building_key,b.canonical_address,l.room_label,l.source_url,
+        (EXISTS (SELECT 1 FROM current_ingest_snapshots s WHERE s.ingest_run_id=l.ingest_run_id)
+         OR EXISTS (SELECT 1 FROM cloud_retained_listings h JOIN current_ingest_snapshots s
+            ON s.source=h.scope_key AND s.ingest_run_id=h.ingest_run_id WHERE h.listing_key=l.listing_key))
+        FROM listings l JOIN buildings b ON b.building_id=l.building_key
+        WHERE l.source_kind='mansion_review_chintai' AND l.ingest_run_id<>?""", (run,)).fetchall()
+    for key, building, address, label, url, active in rows:
+        if municipality(address) != name:
+            continue
+        canonical = canonical_key(building, aliases)
+        room = room_identity(label)
+        identity = buildings.get(canonical, {})
+        name_rooms = pending_by_name.get(identity.get('norm_name'), ())
+        address_rooms = pending_by_address.get(identity.get('norm_address'), ())
+        candidates = (*pending_by_building.get(canonical, ()), *name_rooms, *address_rooms, *unknown_rooms)
+        is_fresh = url in fresh_urls or (room and (canonical, room) in fresh)
+        uncertain = active and not is_fresh and (
+            url in pending_urls or any(candidate is None or room is None or candidate == room for candidate in candidates)
+        )
+        if uncertain or (not complete and canonical not in fresh_buildings):
+            if active:
+                conn.execute('INSERT OR IGNORE INTO cloud_retained_listings VALUES (?,?,?,?)',
+                             (key,scope,run,'mansion_not_observed_zero_unconfirmed'))
+        else:
+            conn.execute('INSERT OR IGNORE INTO cloud_baseline_ownership VALUES (?,?)',(key,scope))
+        affected.add(building)
+    return affected
+
 def update(master,acquisition,work,run,baseline):
     validate_master(master)
     with connect(master) as c:
@@ -76,10 +136,6 @@ def update(master,acquisition,work,run,baseline):
         old_aliases={r['alias_key']:dict(r) for r in c.execute('SELECT * FROM building_key_aliases')}
     totals=Counter();scope_results=[];changed={};affected=set();now=datetime.now(timezone.utc).strftime('%Y/%m/%d %H:%M:%S')
     for result in acquisition['results']:
-        if result['status']=='confirmed_zero':
-            # An old acquisition label for no advertisement rows is not a
-            # verified building-level zero. Retain its original receipt.
-            result={**result,'status':'success','zero_confirmation':'not_asserted_from_missing_rows'}
         kind=result['kind'];name=result['municipality']
         if result['status'] not in ('success','confirmed_zero'):
             scope_results.append({k:v for k,v in result.items() if k not in ('rows','pages')});continue
@@ -87,12 +143,31 @@ def update(master,acquisition,work,run,baseline):
         keycol='listing_key' if kind=='chintai' else 'sale_listing_key';sourcecol='source_kind' if kind=='chintai' else 'source'
         source='mansion_review_'+kind
         rows=result['rows'];prepared=[];reasons={};observations={}
+        pages = result.get('pages', [])
+        complete = bool(pages and
+            [p['page'] for p in pages] == list(range(1, len(pages) + 1)) and
+            max(p['max_page'] for p in pages) == len(pages) and
+            all(p['total'] == result['buildings'] for p in pages) and
+            sum(p['cards'] for p in pages) == result['buildings'])
+        snapshot_key = acquisition['cycle'] + ':' + digest(rows)
+        if kind == 'chintai' and complete:
+            snapshot_key = 'verified:' + snapshot_key
+        with connect(master) as c:
+            prior = c.execute('SELECT id FROM ingest_runs WHERE source=? AND snapshot_key=? AND status=?',
+                              (scope, snapshot_key, 'completed')).fetchone()
+        if prior and kind == 'chintai':
+            totals['duplicate'] += len(rows)
+            scope_results.append({'scope_key': scope, 'municipality': name, 'kind': kind,
+                                  'status': result['status'], 'parsed_rows': len(rows),
+                                  'row_counts': {'duplicate': len(rows)}, 'ingest_run_id': prior[0]})
+            continue
         with connect(master) as c:
             bindings={r[0]:(r[1],r[2]) for r in c.execute('SELECT * FROM mansion_review_building_bindings')}
             existing_aliases=dict(c.execute('SELECT alias_key,canonical_key FROM building_key_aliases'))
         new_aliases={}
         for i,row in enumerate(rows):
-            e=row['evidence_id']+'#cycle='+acquisition['cycle']+'#observation='+str(i)
+            evidence_cycle = snapshot_key if kind == 'chintai' else acquisition['cycle']
+            e = f"{row['evidence_id']}#cycle={evidence_cycle}#observation={i}"
             observations[e]=row
             reason=row.get('reason','')
             n=normalize_building_input(row['building_name'],row['address'])
@@ -107,9 +182,9 @@ def update(master,acquisition,work,run,baseline):
             # asset must have a complete lot; coarse addresses may match only
             # an exact pre-existing identity. Never seed from a town alone.
             import re
-            complete=bool(re.fullmatch(r'[^\d、〜]+\d+(?:-\d+){1,2}',n.normalized_address))
+            complete_address=bool(re.fullmatch(r'[^\d、〜]+\d+(?:-\d+){1,2}',n.normalized_address))
             exact=any(v['norm_name']==n.normalized_name and v['norm_address']==n.normalized_address for v in initial.values())
-            if not reason and not (complete or exact or binding):reason='coarse_address_requires_review'
+            if not reason and not (complete_address or exact or binding):reason='coarse_address_requires_review'
             if reason:reasons[e]=reason
             else:prepared.append(master_row(row,e,now))
         with connect(master) as c:
@@ -119,7 +194,7 @@ def update(master,acquisition,work,run,baseline):
         with path.open('w',encoding='utf-8-sig',newline='') as f:
             writer=csv.DictWriter(f,fieldnames=MASTER_COLUMNS);writer.writeheader();writer.writerows(prepared)
         imported=ingest_master_import_csv(str(master),str(path),source='mansion_review',snapshot_source=scope,
-            snapshot_key=acquisition['cycle']+':'+digest(rows),auto_seed_high_confidence=True,strict_name_match=True,exact_name_match=True)
+            snapshot_key=snapshot_key,auto_seed_high_confidence=True,strict_name_match=True,exact_name_match=True)
         rid=imported.ingest_run_id;counts=Counter()
         with connect(master) as c:
             aliases=dict(c.execute('SELECT alias_key,canonical_key FROM building_key_aliases'))
@@ -140,7 +215,13 @@ def update(master,acquisition,work,run,baseline):
             groups=defaultdict(list)
             for e,offer in accepted.items():
                 row=observations[e];bid=canonical_key(offer['building_key'],aliases)
-                identity=('room',room_identity(row['room'])) if room_identity(row['room']) else ('anonymous',row['floor'],row['price_yen'],row['area_sqm'],row['layout'],row['direction'])
+                room = room_identity(row['room'])
+                if room:
+                    identity = ('room', room)
+                elif kind == 'chintai':
+                    identity = ('advertisement', row['source_url'])
+                else:
+                    identity = ('anonymous',row['floor'],row['price_yen'],row['area_sqm'],row['layout'],row['direction'])
                 groups[(bid,identity)].append(e)
             for group in groups.values():
                 if len(group)<=1:continue
@@ -151,28 +232,17 @@ def update(master,acquisition,work,run,baseline):
                 for e in discard:
                     c.execute(f'DELETE FROM {table} WHERE {keycol}=? AND ingest_run_id=?',(accepted[e][keycol],rid))
                     reasons[e]='duplicate_advertisement' if len(terms)==1 else 'conflicting_unit_terms';accepted.pop(e)
-            fresh_buildings={canonical_key(v['building_key'],aliases) for v in accepted.values()}
-            # Claim only the successfully fetched municipality/domain. Legacy
-            # MR rows elsewhere (including every failed scope) remain active.
-            old=c.execute(f'''SELECT s.{keycol},s.building_key,b.canonical_address,s.ingest_run_id FROM {table} s
-                JOIN buildings b ON b.building_id=s.building_key WHERE s.{sourcecol}=? AND s.ingest_run_id<>?''',(source,rid)).fetchall()
-            for key,bid,address,old_run in old:
-                if municipality(address)!=name:continue
-                if kind=='chintai':
-                    if canonical_key(bid,aliases) in fresh_buildings:
-                        c.execute('INSERT OR IGNORE INTO cloud_baseline_ownership VALUES (?,?)',(key,scope))
-                    else:
-                        # No fresh advertisement is not proof of zero vacancies.
-                        # Retain only previously active MR rows; never revive a
-                        # historical snapshot simply because it exists.
-                        active=c.execute('SELECT 1 FROM current_ingest_snapshots WHERE ingest_run_id=?',(old_run,)).fetchone()
-                        retained=c.execute('''SELECT 1 FROM cloud_retained_listings h JOIN current_ingest_snapshots s
-                            ON s.source=h.scope_key AND s.ingest_run_id=h.ingest_run_id WHERE h.listing_key=?''',(key,)).fetchone()
-                        if active or retained:c.execute('INSERT OR IGNORE INTO cloud_retained_listings VALUES (?,?,?,?)',(key,scope,rid,'mansion_not_observed_zero_unconfirmed'))
-                else:
-                    c.execute('INSERT OR IGNORE INTO mansion_review_sale_ownership VALUES (?,?)',(key,scope))
-                    c.execute('INSERT OR IGNORE INTO mansion_review_sale_buildings VALUES (?,?)',(bid,scope))
-                affected.add(bid)
+            if kind == 'chintai':
+                affected.update(reconcile_rental_scope(c, scope, name, rid, observations, accepted,
+                                                       reasons, bindings, aliases, initial, complete))
+            else:
+                for key, bid, address in c.execute("""SELECT s.sale_listing_key,s.building_key,b.canonical_address
+                    FROM sale_listings s JOIN buildings b ON b.building_id=s.building_key
+                    WHERE s.source=? AND s.ingest_run_id<>?""", (source, rid)):
+                    if municipality(address) == name:
+                        c.execute('INSERT OR IGNORE INTO mansion_review_sale_ownership VALUES (?,?)',(key,scope))
+                        c.execute('INSERT OR IGNORE INTO mansion_review_sale_buildings VALUES (?,?)',(bid,scope))
+                        affected.add(bid)
             for e,row in observations.items():
                 offer=accepted.get(e);reason=reasons.get(e,'unresolved_canonical_match' if not offer else '')
                 cls=('accepted_existing' if offer['building_key'] in initial else 'accepted_new') if offer else ('duplicate' if reason=='duplicate_advertisement' else 'anomaly' if reason in ('invalid_row_context','numeric_out_of_range','conflicting_unit_terms','provider_building_identity_conflict') else 'held')

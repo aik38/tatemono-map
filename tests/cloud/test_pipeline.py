@@ -122,15 +122,16 @@ def test_same_pdf_repeated_does_not_steal_previous_run_rows(master, config, pdf,
             assert conn.execute("SELECT COUNT(*) FROM listings WHERE ingest_run_id=?", (result["ingest_run_id"],)).fetchone()[0] == 1
 
 
-def test_out_of_area_and_count_drop_rejected(master, config, pdf, tmp_path):
+def test_out_of_area_rejected_and_verified_count_drop_accepted(master, config, pdf, tmp_path):
     update_master(master, [pdf], 1, config, tmp_path, "first")
     wrong = {**config, "address_contains": "門司区"}
     with pytest.raises(CollectionError, match="out_of_scope"):
         update_master(master, [pdf], 1, wrong, tmp_path, "bad")
     two = make_pdf(tmp_path / "two.pdf", rooms=("101", "102"))
     update_master(master, [two], 2, config, tmp_path, "two")
-    with pytest.raises(CollectionError, match="drop_exceeds"):
-        update_master(master, [pdf], 1, config, tmp_path, "drop")
+    report = update_master(master, [pdf], 1, config, tmp_path, "drop")
+    assert report["attached_rows"] == 1
+    assert report["proof"][0]["vacancy_count"] == 1
 
 
 def test_authenticated_confirmed_zero_replaces_only_that_scope(store, config, pdf, tmp_path):
