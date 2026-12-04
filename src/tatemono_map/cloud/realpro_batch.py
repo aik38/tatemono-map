@@ -148,12 +148,12 @@ def carry_verified_legacy_overlaps(conn, scope, previous_run, active_run, acquir
     observed = _acquisition_date(acquired_at)
     if previous_run is None or observed is None:
         return
-    rows = conn.execute("""SELECT l.listing_key,l.updated_at
+    rows = conn.execute("""SELECT DISTINCT l.listing_key,l.updated_at
         FROM cloud_unit_overlaps o
         JOIN listings l ON l.listing_key=o.listing_key
         JOIN ingest_runs r ON r.id=l.ingest_run_id
-        WHERE o.scope_key=? AND o.ingest_run_id=? AND l.source_kind='realpro'
-          AND r.source NOT LIKE 'realpro:batch:%'""", (scope, previous_run))
+        WHERE o.scope_key=? AND o.ingest_run_id<>? AND l.source_kind='realpro'
+          AND r.source NOT LIKE 'realpro:batch:%'""", (scope, active_run))
     conn.executemany('INSERT OR IGNORE INTO cloud_unit_overlaps VALUES (?,?,?)',
         [(key,scope,active_run) for key, updated in rows
          if (previously_observed := _acquisition_date(updated)) is not None and previously_observed < observed])
