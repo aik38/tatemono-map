@@ -370,7 +370,8 @@ def update_batch(master, inputs, work, run, baseline, *, public_preservation_pro
         # Reuse the existing public preservation proof; never widen public scope.
         from tatemono_map.cloud.batch import public_proof
         proof=public_proof(work/'public.sqlite3',set())
-    return {'source':'realpro','integration_contract':'realpro-partial-v1','acquisition_status':'pdf_verified',
+    acquisition_status = 'confirmed_zero' if changed_scopes and not inputs else 'pdf_verified'
+    return {'source':'realpro','integration_contract':'realpro-partial-v1','acquisition_status':acquisition_status,
         'collection_mode':'supplied_pdf_batch','parsed_rows':parsed_total,'attached_rows':totals['accepted_new']+totals['accepted_existing'],
         'row_counts':dict(totals),'new_buildings':after['buildings']-before['buildings'],'counts_before':before,'counts_after':after,
         'pdf_count':len(inputs),'pdf_pages':sum(i['metadata']['pages'] for i in inputs),'public_counts':public_counts,

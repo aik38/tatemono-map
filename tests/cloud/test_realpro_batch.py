@@ -168,6 +168,8 @@ def test_verified_company_replaces_latest_snapshot_without_erasing_history(maste
                         verified_empty=[{'company_label': company}])
     assert zero['updated_scopes'] == 1 and not current()
     assert zero['company_results'][0]['confirmed_zero']
+    from tatemono_map.cloud.fetch_public import validate_collection_proof
+    validate_collection_proof(zero)
     run('a-again', 50)
     assert len(current()) == 50
     with readonly(master) as conn:
