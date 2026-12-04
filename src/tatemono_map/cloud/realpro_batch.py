@@ -33,7 +33,7 @@ from tatemono_map.cloud.storage import GCSStore, validate_head, commit_release, 
 from tatemono_map.cloud.run import new_run_id
 from tatemono_map.db.repo import connect
 from tatemono_map.normalize.building_summaries import rebuild
-from tatemono_map.normalize.effective_rentals import effective_rentals, canonical_key
+from tatemono_map.normalize.effective_rentals import effective_rentals, canonical_key, _acquisition_date
 from tatemono_map.ulucks_geography import municipality_of
 
 PARSER_VERSION = 'realpro-batch-20261024-v2'
@@ -142,6 +142,21 @@ def _schema(c):
         scope_key TEXT NOT NULL, semantic_hash TEXT NOT NULL, ingest_run_id INTEGER NOT NULL,
         acquired_at TEXT, PRIMARY KEY(scope_key,semantic_hash))''')
 
+
+
+def carry_verified_legacy_overlaps(conn, scope, previous_run, active_run, acquired_at):
+    observed = _acquisition_date(acquired_at)
+    if previous_run is None or observed is None:
+        return
+    rows = conn.execute("""SELECT l.listing_key,l.updated_at
+        FROM cloud_unit_overlaps o
+        JOIN listings l ON l.listing_key=o.listing_key
+        JOIN ingest_runs r ON r.id=l.ingest_run_id
+        WHERE o.scope_key=? AND o.ingest_run_id=? AND l.source_kind='realpro'
+          AND r.source NOT LIKE 'realpro:batch:%'""", (scope, previous_run))
+    conn.executemany('INSERT OR IGNORE INTO cloud_unit_overlaps VALUES (?,?,?)',
+        [(key,scope,active_run) for key, updated in rows
+         if (previously_observed := _acquisition_date(updated)) is not None and previously_observed < observed])
 
 def update_batch(master, inputs, work, run, baseline, *, public_preservation_proof=False, cycle=None, verified_empty=()):
     validate_master(master)
@@ -317,6 +332,8 @@ def update_batch(master, inputs, work, run, baseline, *, public_preservation_pro
                     WHERE source_kind='realpro' AND ingest_run_id<>? AND ingest_run_id IN (SELECT ingest_run_id FROM current_ingest_snapshots)''',(imported.ingest_run_id,)).fetchall():
                     if (canonical_key(building,aliases),literal_room(room)) in fresh:
                         c.execute('INSERT OR IGNORE INTO cloud_unit_overlaps VALUES (?,?,?)',(listing,scope,imported.ingest_run_id))
+                if complete:
+                    carry_verified_legacy_overlaps(c, scope, snapshots.get(scope), imported.ingest_run_id, acquired)
                 set_current_snapshot(c,scope,imported.ingest_run_id)
                 c.execute('''INSERT INTO realpro_company_batches VALUES (?,?,?,?)
                     ON CONFLICT(scope_key,semantic_hash) DO UPDATE SET
