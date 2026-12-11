@@ -193,8 +193,7 @@ def update_master(master: Path, pdfs: list[Path], expected_rows: int, config: di
     invalid_scope=~frame['address'].map(in_scope).astype(bool)
     if invalid_scope.any() and (not wide or invalid_scope.all() or (invalid_scope.sum()>=3 and invalid_scope.mean()>0.20)):
         raise CollectionError("pdf_contains_out_of_scope_address")
-    # Small, isolated source-address errors are private row anomalies. Retain
-    # their prior offers; only trustworthy in-scope rows may enter the master.
+    # Isolated address anomalies stay private.
 
     if not wide and frame[["building_name", "address", "room"]].apply(lambda col: col.map(lambda value: not normal(str(value)))).any().any():
         raise CollectionError("pdf_identity_field_missing")
@@ -241,10 +240,9 @@ def update_master(master: Path, pdfs: list[Path], expected_rows: int, config: di
                 raise CollectionError("canonical_identity_changed")
         # Bootstrap can assign NULL run IDs once; snapshot after that explicit
         # migration so subsequent ingestion may only append historical records.
-        retained=0
         if wide:
-            from tatemono_map.cloud.partial import retain_pending
-            retained=retain_pending(conn,key,retired,report.ingest_run_id,work/'review-rows.private.csv')
+            from tatemono_map.cloud.partial import write_pending_review
+            write_pending_review(conn,report.ingest_run_id,work/'review-rows.private.csv')
         set_current_snapshot(conn, key, report.ingest_run_id)
         for previous_scope in retired:
             conn.execute('DELETE FROM current_ingest_snapshots WHERE source=?', (previous_scope,))
@@ -286,4 +284,4 @@ def update_master(master: Path, pdfs: list[Path], expected_rows: int, config: di
             value.update(zip(('maint_yen_min','maint_yen_max'), fees or (None,None)))
             proof.append(value)
     from tatemono_map.cli.pdf_batch_run import page_count_fast, sha256_file
-    return {"scope_key": key, "integration_contract":"ulucks-partial-v1", "row_counts": row_counts, "held_rows": row_counts.get("held",0), "anomaly_rows": row_counts.get("anomaly",0), "duplicate_rows": row_counts.get("duplicate",0), "retained_rows":retained, "legacy_overlap_rows": overlaps, "managed_overlap_rows": managed_overlaps, "matched_existing_rows": existing_attached, "new_buildings": counts_after["buildings"]-counts_before["buildings"], "area_counts": {str(k): int(v) for k,v in frame["address"].map(area_of).value_counts().items()} if config.get("area_id")=="kitakyushu" else {}, "historical_rows_preserved": True, "acquisition_status": "confirmed_zero" if empty else "pdf_verified", "pdf_count": len(pdfs), "pdfs": [{"pages": page_count_fast(p), "sha256": sha256_file(p)} for p in pdfs], "processed_at": datetime.now(timezone.utc).isoformat(), "counts_before": counts_before, "counts_after": counts_after, "parsed_rows": len(frame), "attached_rows": actual, "ingest_run_id": report.ingest_run_id, "public_counts": counts, "proof": proof}
+    return {"scope_key": key, "integration_contract":"ulucks-partial-v1", "row_counts": row_counts, "held_rows": row_counts.get("held",0), "anomaly_rows": row_counts.get("anomaly",0), "duplicate_rows": row_counts.get("duplicate",0), "retained_rows":0, "legacy_overlap_rows": overlaps, "managed_overlap_rows": managed_overlaps, "matched_existing_rows": existing_attached, "new_buildings": counts_after["buildings"]-counts_before["buildings"], "area_counts": {str(k): int(v) for k,v in frame["address"].map(area_of).value_counts().items()} if config.get("area_id")=="kitakyushu" else {}, "historical_rows_preserved": True, "acquisition_status": "confirmed_zero" if empty else "pdf_verified", "pdf_count": len(pdfs), "pdfs": [{"pages": page_count_fast(p), "sha256": sha256_file(p)} for p in pdfs], "processed_at": datetime.now(timezone.utc).isoformat(), "counts_before": counts_before, "counts_after": counts_after, "parsed_rows": len(frame), "attached_rows": actual, "ingest_run_id": report.ingest_run_id, "public_counts": counts, "proof": proof}

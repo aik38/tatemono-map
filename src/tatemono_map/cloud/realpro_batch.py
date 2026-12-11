@@ -263,7 +263,7 @@ def update_batch(master, inputs, work, run, baseline, *, public_preservation_pro
         if seen:
             company_result={'company':company,'status':'duplicate_content','parsed_rows':len(rows),'ingest_run_id':snapshots.get(scope)}
             totals['duplicate']+=len(rows)
-        elif not valid and not (complete and len(exclusions) == len(rows)):
+        elif not valid and not complete:
             for r in rows:totals['anomaly' if r['evidence_id'] in invalid else 'duplicate' if r['evidence_id'] in duplicates else 'held']+=1
             company_result={'company':company,'status':'private_no_valid_rows','parsed_rows':len(rows),
                 'outside_fukuoka':len(exclusions),'row_results':[
@@ -320,9 +320,8 @@ def update_batch(master, inputs, work, run, baseline, *, public_preservation_pro
                         scope,imported.ingest_run_id,e,company,review_key(scope,row['building_name'],row['address'],row['room']),classification,
                         offer['building_key'] if offer else None,row['room'],json.dumps(row,ensure_ascii=False),reason,'[]',offer['listing_key'] if offer else None))
                 if complete:
-                    from tatemono_map.cloud.partial import retain_pending
-                    retained = retain_pending(c, scope, (), imported.ingest_run_id,
-                                              work/'review-rows.private.csv', source='realpro')
+                    from tatemono_map.cloud.partial import write_pending_review
+                    write_pending_review(c, imported.ingest_run_id, work/'review-rows.private.csv')
                 for listing,building,room in old:
                     affected.add(canonical_key(building, aliases))
                     if not complete and (canonical_key(building,aliases),literal_room(room)) not in fresh:

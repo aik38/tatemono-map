@@ -154,42 +154,9 @@ class PartialIngest:
         return dict(counts)
 
 
-def retain_pending(conn, scope, retired, run, output, *, source="ulucks"):
-    """Retain only previously active, company-owned offers; never claim unknowns."""
-    scopes=[scope,*retired]
-    marks=','.join('?' for _ in scopes)
-    old=conn.execute(f'''SELECT DISTINCT l.* FROM listings l JOIN ingest_runs r ON r.id=l.ingest_run_id
-        WHERE l.source_kind=? AND (
-          (r.source IN ({marks}) AND l.ingest_run_id IN (SELECT ingest_run_id FROM current_ingest_snapshots))
-          OR EXISTS (SELECT 1 FROM cloud_retained_listings h JOIN current_ingest_snapshots s
-            ON s.source=h.scope_key AND s.ingest_run_id=h.ingest_run_id
-            WHERE h.listing_key=l.listing_key AND h.scope_key IN ({marks})))''',(source,*scopes,*scopes)).fetchall()
-    fresh={(r[0],literal_room(r[1])) for r in conn.execute('SELECT building_key,room_label FROM listings WHERE ingest_run_id=?',(run,))}
-    normalize_name = normalize_ulucks_name
-    if source == "realpro":
-        from tatemono_map.building_registry.normalization import normalize_building_input
-        normalize_name = lambda name: normalize_building_input(name, "").normalized_name
-    identities=[(r['building_id'],normalize_name(r['canonical_name'] or ''),normalize_address_for_matching(r['canonical_address'] or ''))
-        for r in conn.execute('SELECT building_id,canonical_name,canonical_address FROM buildings')]
+def write_pending_review(conn, run, output):
+    """Export unresolved evidence without carrying offers into a complete snapshot."""
     held=conn.execute("SELECT * FROM cloud_collection_rows WHERE ingest_run_id=? AND classification IN ('held','anomaly') AND reason<>'outside_fukuoka'",(run,)).fetchall()
-    keep={}
-    for item in held:
-        raw=json.loads(item['raw_json']); name=normalize_name(raw.get('building_name',''))
-        address=normalize_address_for_matching(raw.get('address',''))
-        # Fuzzy review suggestions cannot narrow the preservation boundary.
-        uncertain=item['reason'].startswith(('unmatched','room_identity','invalid'))
-        candidates=set() if uncertain else set(json.loads(item['candidate_ids_json']))
-        candidates.update(b for b,n,a in identities if (name and n==name) or (address and a==address))
-        room=literal_room(raw.get('room'))
-        for listing in old:
-            identity=(listing['building_key'],literal_room(listing['room_label']))
-            if identity in fresh:continue
-            # Unknown building identity cannot authorize ending any old offer
-            # from this company's previous snapshot. Other scopes still update.
-            if candidates and listing['building_key'] not in candidates:continue
-            if candidates and room and identity[1] and identity[1]!=room:continue
-            keep[listing['listing_key']]=item['evidence_id']
-    conn.executemany('INSERT INTO cloud_retained_listings VALUES (?,?,?,?)',[(k,scope,run,e) for k,e in keep.items()])
     columns=('evidence_id','company_id','review_key','classification','raw_name','raw_address','room_raw','reason',
         'candidate_ids_json','decision','building_id','room_label','reviewer','raw_json')
     with output.open('w',encoding='utf-8-sig',newline='') as stream:
@@ -199,7 +166,6 @@ def retain_pending(conn, scope, retired, run, output, *, source="ulucks"):
             writer.writerow({**{c:row[c] for c in columns if c in row.keys()},
                 'raw_name':raw.get('building_name',''),'raw_address':raw.get('address',''),
                 'decision':'','building_id':'','room_label':'','reviewer':''})
-    return len(keep)
 
 
 def confirm_review(conn, key, decision, building, room, reviewer):

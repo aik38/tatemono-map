@@ -85,6 +85,14 @@ def test_mansion_verified_zero_retires_rentals_and_preserves_unverified_scope(tm
     with connect(master) as conn:
         assert len(effective_rentals(conn)) == 10
 
+    incomplete = {"cycle": "partial", "originals": [], "results": [
+        {**scope, "status": "success", "buildings": 1,
+         "pages": [{"page": 1, "max_page": 2, "total": 1, "cards": 1}]}
+    ]}
+    assert update(master, incomplete, tmp_path, "partial", baseline)["failed_scopes"] == 1
+    with connect(master) as conn:
+        assert len(effective_rentals(conn)) == 10
+
     complete = {"cycle": "zero", "originals": [], "results": [
         {**scope, "status": "success", "buildings": 0,
          "pages": [{"page": 1, "max_page": 1, "total": 0, "cards": 0}]}
@@ -116,3 +124,16 @@ def test_closed_upper_scope_only_suppresses_provably_older_offers(tmp_path, lowe
     rows = effective_rentals(conn)
     assert len(rows) == expected
     assert all(row["source_kind"] == "mansion_review_chintai" for row in rows)
+
+
+def test_older_exact_legacy_overlap_cannot_return_after_zero(tmp_path):
+    _, c = priority_db(tmp_path, counts=(1, 0, 0), legacy=False)
+    with c:
+        c.execute("UPDATE ingest_runs SET source='master_import' WHERE id=1")
+        c.execute("UPDATE listings SET updated_at='2026-03-27'")
+        c.execute("INSERT INTO ingest_runs(id,source,snapshot_key,status) VALUES (4,'ulucks:a','20261203T050000Z-a','completed'),(5,'ulucks:a','20261210T050000Z-b','completed')")
+        c.execute("INSERT INTO cloud_unit_overlaps VALUES ('ulucks0','ulucks:a',4)")
+        c.execute("INSERT INTO current_ingest_snapshots(source,ingest_run_id) VALUES ('ulucks:a',5)")
+    assert not effective_rentals(c)
+    c.execute("UPDATE listings SET updated_at='2026-12-11'")
+    assert len(effective_rentals(c)) == 1

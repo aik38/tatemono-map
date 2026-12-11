@@ -164,6 +164,9 @@ def test_verified_company_replaces_latest_snapshot_without_erasing_history(maste
     run('b', 12, 6.5)
     assert current() == {str(i): 65000 for i in range(101, 113)}
     assert run('b', 12, 6.5)['updated_scopes'] == 0
+    rejected = run('anomaly', 3, 0)
+    assert rejected['row_counts'] == {'anomaly': 3}
+    assert rejected['updated_scopes'] == 1 and not current()
     run('c', 15)
     assert len(current()) == 15
     zero = update_batch(master, [], tmp_path, 'zero', baseline, cycle='zero',

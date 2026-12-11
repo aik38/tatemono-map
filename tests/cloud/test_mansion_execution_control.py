@@ -27,7 +27,8 @@ def scopes():
             floor='1階',layout='1LDK',built_raw='',structure='',access='',floor_count='',
             total_units='',deposit='',key_money='',direction='南',reason='',raw='synthetic',evidence_id=kind)
         target=next(r for r in results if r['kind']==kind and r['municipality']=='北九州市小倉北区')
-        target.update(city_id='1619',status='success',rows=[row])
+        target.update(city_id='1619',status='success',rows=[row], buildings=1,
+                      pages=[dict(page=1, max_page=1, total=1, cards=1)])
     return results
 
 
@@ -130,7 +131,8 @@ def test_partial_commit_preserves_failed_scope_and_held_rows_without_duplicate(h
     row=copy.deepcopy(next(r for r in h.rows if r['kind']=='mansion' and r['rows'])['rows'][0])
     row.update(kind='chintai',building_name='保留テスト',address='福岡県北九州市門司区大里',
                reason='coarse_address_requires_review',evidence_id='held',price_yen=55000)
-    held.update(city_id='1616',status='success',rows=[row])
+    held.update(city_id='1616',status='success',rows=[row], buildings=1,
+                      pages=[dict(page=1, max_page=1, total=1, cards=1)])
     before=h.store.generation
     first=run(h,tmp_path/'partial')
     assert first['status']=='committed' and first['failed_scopes']==1

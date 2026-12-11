@@ -65,64 +65,18 @@ def master_row(row,evidence,now):
 
 
 
-def reconcile_rental_scope(conn, scope, name, run, observations, accepted,
-                           reasons, bindings, aliases, buildings, complete):
-    fresh = {(canonical_key(row['building_key'], aliases), room_identity(row['room_label']))
-             for row in accepted.values()}
-    fresh_buildings = {building for building, _ in fresh}
-    fresh_urls = {observations[evidence]['source_url'] for evidence in accepted}
-    pending_by_building = defaultdict(list)
-    pending_by_name = defaultdict(list)
-    pending_by_address = defaultdict(list)
-    pending_urls = set()
-    unknown_rooms = set()
-    if complete:
-        for evidence, row in observations.items():
-            if evidence in accepted or reasons.get(evidence) == 'duplicate_advertisement':
-                continue
-            room = room_identity(row['room'])
-            if row['source_url']:
-                pending_urls.add(row['source_url'])
-            binding = bindings.get(row['building_url'])
-            if binding:
-                pending_by_building[canonical_key(binding[0], aliases)].append(room)
-                continue
-            identity = normalize_building_input(row['building_name'], row['address'])
-            if identity.normalized_name:
-                pending_by_name[identity.normalized_name].append(room)
-            if identity.normalized_address:
-                pending_by_address[identity.normalized_address].append(room)
-            if not identity.normalized_name and not identity.normalized_address:
-                unknown_rooms.add(room)
-
+def reconcile_rental_scope(conn, scope, name, run):
+    """Only a complete municipality census supersedes legacy rentals."""
     affected = set()
-    rows = conn.execute("""SELECT l.listing_key,l.building_key,b.canonical_address,l.room_label,l.source_url,
-        (EXISTS (SELECT 1 FROM current_ingest_snapshots s WHERE s.ingest_run_id=l.ingest_run_id)
-         OR EXISTS (SELECT 1 FROM cloud_retained_listings h JOIN current_ingest_snapshots s
-            ON s.source=h.scope_key AND s.ingest_run_id=h.ingest_run_id WHERE h.listing_key=l.listing_key))
+    for key, building, address in conn.execute("""
+        SELECT l.listing_key,l.building_key,b.canonical_address
         FROM listings l JOIN buildings b ON b.building_id=l.building_key
-        WHERE l.source_kind='mansion_review_chintai' AND l.ingest_run_id<>?""", (run,)).fetchall()
-    for key, building, address, label, url, active in rows:
-        if municipality(address) != name:
-            continue
-        canonical = canonical_key(building, aliases)
-        room = room_identity(label)
-        identity = buildings.get(canonical, {})
-        name_rooms = pending_by_name.get(identity.get('norm_name'), ())
-        address_rooms = pending_by_address.get(identity.get('norm_address'), ())
-        candidates = (*pending_by_building.get(canonical, ()), *name_rooms, *address_rooms, *unknown_rooms)
-        is_fresh = url in fresh_urls or (room and (canonical, room) in fresh)
-        uncertain = active and not is_fresh and (
-            url in pending_urls or any(candidate is None or room is None or candidate == room for candidate in candidates)
-        )
-        if uncertain or (not complete and canonical not in fresh_buildings):
-            if active:
-                conn.execute('INSERT OR IGNORE INTO cloud_retained_listings VALUES (?,?,?,?)',
-                             (key,scope,run,'mansion_not_observed_zero_unconfirmed'))
-        else:
+        WHERE l.source_kind='mansion_review_chintai' AND l.ingest_run_id<>?""", (run,)):
+        if municipality(address) == name:
             conn.execute('INSERT OR IGNORE INTO cloud_baseline_ownership VALUES (?,?)',(key,scope))
-        affected.add(building)
+            affected.add(building)
     return affected
+
 
 def update(master,acquisition,work,run,baseline):
     validate_master(master)
@@ -149,6 +103,12 @@ def update(master,acquisition,work,run,baseline):
             max(p['max_page'] for p in pages) == len(pages) and
             all(p['total'] == result['buildings'] for p in pages) and
             sum(p['cards'] for p in pages) == result['buildings'])
+        if kind == 'chintai' and not complete:
+            totals['held'] += len(rows)
+            scope_results.append(dict(scope_key=scope, municipality=name, kind=kind,
+                                      status='failed', reason='incomplete_page_evidence',
+                                      parsed_rows=len(rows), row_counts={'held': len(rows)}))
+            continue
         snapshot_key = acquisition['cycle'] + ':' + digest(rows)
         if kind == 'chintai' and complete:
             snapshot_key = 'verified:' + snapshot_key
@@ -233,8 +193,7 @@ def update(master,acquisition,work,run,baseline):
                     c.execute(f'DELETE FROM {table} WHERE {keycol}=? AND ingest_run_id=?',(accepted[e][keycol],rid))
                     reasons[e]='duplicate_advertisement' if len(terms)==1 else 'conflicting_unit_terms';accepted.pop(e)
             if kind == 'chintai':
-                affected.update(reconcile_rental_scope(c, scope, name, rid, observations, accepted,
-                                                       reasons, bindings, aliases, initial, complete))
+                affected.update(reconcile_rental_scope(c, scope, name, rid))
             else:
                 for key, bid, address in c.execute("""SELECT s.sale_listing_key,s.building_key,b.canonical_address
                     FROM sale_listings s JOIN buildings b ON b.building_id=s.building_key
@@ -297,9 +256,9 @@ def update(master,acquisition,work,run,baseline):
         'html_count':len(acquisition['originals']),'pdf_count':0,'newly_acquired_pdf_count':0,
         'counts_before':before,'counts_after':after,'public_counts':counts,'proof':proof,'publication_area':area,
         'scope_results':scope_results,'historical_rows_preserved':True,'ulucks_preserved':True,'realpro_preserved':True,
-        'successful_scopes':sum(r['status'] in ('success','confirmed_zero') for r in acquisition['results']),
+        'successful_scopes':sum(r['status'] in ('success','confirmed_zero') for r in scope_results),
         'absent_scopes':sum(r['status']=='no_source_page' for r in acquisition['results']),
-        'failed_scopes':sum(r['status']=='failed' for r in acquisition['results'])}
+        'failed_scopes':sum(r['status']=='failed' for r in scope_results)}
 
 
 def integrate(store,work,run,acquisition,source_commit,*,commit=False):
