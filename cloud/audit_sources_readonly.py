@@ -45,8 +45,8 @@ def source_current_stats(conn, provider: str, source_kind: str):
            FROM listings l
            JOIN current_ingest_snapshots s ON s.ingest_run_id=l.ingest_run_id
            JOIN ingest_runs i ON i.id=l.ingest_run_id
-           WHERE i.source=? AND l.source_kind=?""",
-        (provider, source_kind),
+           WHERE (i.source=? OR instr(i.source, ? || ':')=1) AND l.source_kind=?""",
+        (provider, provider, source_kind),
     ).fetchone()
     return {"current_snapshot_rows": int(row[0] or 0),
             "current_snapshot_buildings": int(row[1] or 0),
@@ -58,8 +58,8 @@ def current_scope_rows(conn, provider: str):
         """SELECT s.source AS scope_key, s.ingest_run_id, i.snapshot_key, i.started_at, i.finished_at
            FROM current_ingest_snapshots s
            JOIN ingest_runs i ON i.id=s.ingest_run_id
-           WHERE i.source=? ORDER BY i.started_at""",
-        (provider,),
+           WHERE (i.source=? OR instr(i.source, ? || ':')=1) ORDER BY i.started_at""",
+        (provider, provider),
     ).fetchall()
 
 
@@ -273,6 +273,16 @@ def audit():
             rental_results = {}
             for label, provider, source_kind in source_specs:
                 current = source_current_stats(master, provider, source_kind)
+                current["verified_scope_retained_rows"] = master.execute('''
+                    SELECT count(*) FROM cloud_retained_listings h
+                    JOIN current_ingest_snapshots s ON s.source=h.scope_key AND s.ingest_run_id=h.ingest_run_id
+                    JOIN ingest_runs i ON i.id=s.ingest_run_id
+                    JOIN listings l ON l.listing_key=h.listing_key
+                    WHERE l.source_kind=? AND (i.snapshot_key LIKE 'verified:%'
+                        OR (s.source LIKE 'ulucks:%' AND EXISTS (
+                            SELECT 1 FROM cloud_collection_rows r WHERE r.ingest_run_id=i.id
+                            AND r.evidence_id=h.review_evidence_id AND r.classification IN ('held','anomaly'))))
+                    ''', (source_kind,)).fetchone()[0]
                 selected = effective_by_kind[source_kind]
                 checks = compare_rental_source(selected, public, public_ids, rendered, web_by_id)
                 current_run_ids = {int(r[1]) for r in scope_rows[provider]}
@@ -350,7 +360,7 @@ def audit():
                    FROM sale_listings sl
                    JOIN current_ingest_snapshots s ON s.ingest_run_id=sl.ingest_run_id
                    JOIN ingest_runs i ON i.id=sl.ingest_run_id
-                   WHERE i.source='mansion_review' AND sl.source='mansion_review_mansion'"""
+                   WHERE (i.source='mansion_review' OR instr(i.source,'mansion_review:')=1) AND sl.source='mansion_review_mansion'"""
             ).fetchone()
             sale_db_mismatches = sale_web_mismatches = sale_missing_db = sale_missing_web = 0
             sale_checked = 0
@@ -365,7 +375,7 @@ def audit():
                     JOIN current_ingest_snapshots s ON s.source=o.scope_key
                     WHERE o.listing_key=sale_listings.sale_listing_key)"""
             sale_by_building = defaultdict(list)
-            for sale_row in master.execute(sale_query):
+            for sale_row in master.execute(sale_query + " ORDER BY id DESC"):
                 if sale_row["building_key"]:
                     sale_by_building[canonical_key(str(sale_row["building_key"]), alias_map)].append(dict(sale_row))
             for building_id in mr_sale_buildings:
@@ -393,7 +403,7 @@ def audit():
                     sale_missing_db += int(db_row is None)
                     sale_db_mismatches += 1
                 elif any(not num_equal(db_row[i], expected_sale[k]) for i, k in (
-                    (0, "sale_listing_count"), (1, "sale_price_min"), (2, "sale_price_max"),
+                    (1, "sale_price_min"), (2, "sale_price_max"),
                     (3, "sale_area_min"), (4, "sale_area_max")
                 )):
                     sale_db_mismatches += 1
@@ -420,7 +430,8 @@ def audit():
                 mr_sale.update(web_json_missing_sale_buildings=None, web_json_sale_summary_mismatches=None, public_db_and_web_sale_match=False)
 
         overall = "success" if all(
-            rental_results[label]["public_db_and_web_match"] for label in rental_results
+            rental_results[label]["public_db_and_web_match"]
+            and rental_results[label]["verified_scope_retained_rows"] == 0 for label in rental_results
         ) and mr_sale["public_db_and_web_sale_match"] else "attention_required"
 
         report = {

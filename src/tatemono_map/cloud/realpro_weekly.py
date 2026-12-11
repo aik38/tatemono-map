@@ -19,7 +19,6 @@ import traceback
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 from tatemono_map.cloud.collector import CollectionError
@@ -175,17 +174,19 @@ def acquisition_lease(store, owner):
         except Exception: pass
 
 
-def verify_web(head, *, timeout=5400):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            request = Request('https://www.tatemono-map.com/cloud_release.json', headers={'Cache-Control': 'no-cache'})
-            with urlopen(request, timeout=45) as response: live = json.load(response)
-            if live.get('run_id') == head['run_id'] and live.get('public_sha256') == head['public']['sha256']:
-                return {'status': 'verified', 'run_id': live['run_id'], 'counts': live.get('counts')}
-        except Exception: pass
-        time.sleep(60)
-    raise CollectionError('realpro_public_web_sync_pending')
+def verify_web(head):
+    # Compatibility for existing --verify-web jobs. Never wait for a Pages build.
+    from urllib.request import Request, urlopen
+    try:
+        request = Request('https://www.tatemono-map.com/cloud_release.json', headers={'Cache-Control': 'no-cache'})
+        with urlopen(request, timeout=5) as response:
+            live = json.load(response)
+        if live.get('run_id') == head['run_id'] and live.get('public_sha256') == head['public']['sha256']:
+            return {'status': 'verified', 'run_id': head['run_id']}
+    except Exception:
+        pass
+    # Pages publishes the newest HEAD. The weekly audit verifies the live release.
+    return {'status': 'pending_pages_verification', 'run_id': head['run_id']}
 
 
 def integrate(store, inputs, work, run, source_commit, manifest_ref, newly_acquired, *, cycle=None, verified_empty=()):
@@ -549,4 +550,3 @@ if __name__ == '__main__':
         Path(config['work'], 'worker-result.json').write_text(json.dumps(result, ensure_ascii=False))
     else:
         raise SystemExit(main())
-

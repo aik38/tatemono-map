@@ -85,6 +85,14 @@ def test_mansion_verified_zero_retires_rentals_and_preserves_unverified_scope(tm
     with connect(master) as conn:
         assert len(effective_rentals(conn)) == 10
 
+    incomplete = {"cycle": "partial", "originals": [], "results": [
+        {**scope, "status": "success", "buildings": 1,
+         "pages": [{"page": 1, "max_page": 2, "total": 1, "cards": 1}]}
+    ]}
+    assert update(master, incomplete, tmp_path, "partial", baseline)["failed_scopes"] == 1
+    with connect(master) as conn:
+        assert len(effective_rentals(conn)) == 10
+
     complete = {"cycle": "zero", "originals": [], "results": [
         {**scope, "status": "success", "buildings": 0,
          "pages": [{"page": 1, "max_page": 1, "total": 0, "cards": 0}]}

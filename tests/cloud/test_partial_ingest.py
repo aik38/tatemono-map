@@ -19,13 +19,13 @@ def setup_scope(master,config,tmp_path,rooms=('101','102')):
     return baseline
 
 
-def test_partial_adopts_good_room_retains_pending_room_and_later_clean_run_expires_it(master,config,tmp_path):
+def test_partial_adopts_good_room_excludes_pending_room(master,config,tmp_path):
     baseline=setup_scope(master,config,tmp_path)
     good=make_pdf(tmp_path/'good.pdf',rooms=('101',),rent='6万円')
     held=make_pdf(tmp_path/'held.pdf',rooms=('未定',))
     result=update_master(master,[good,held],2,broad(config),tmp_path,'partial',public_baseline=baseline)
-    assert result['attached_rows']==1 and result['held_rows']==1 and result['retained_rows']==1
-    assert result['public_counts']['vacancies']==3
+    assert result['attached_rows']==1 and result['held_rows']==1 and result['retained_rows']==0
+    assert result['public_counts']['vacancies']==2
     with readonly(master) as conn:
         assert conn.execute('SELECT COUNT(*) FROM cloud_collection_rows WHERE ingest_run_id=?',(result['ingest_run_id'],)).fetchone()[0]==2
         assert conn.execute('SELECT COUNT(*) FROM listings WHERE rent_yen=55000').fetchone()[0]>=2
@@ -36,12 +36,12 @@ def test_partial_adopts_good_room_retains_pending_room_and_later_clean_run_expir
     assert clean['public_counts']['vacancies']==2
 
 
-def test_all_held_does_not_turn_previous_scope_into_zero(master,config,tmp_path):
+def test_all_held_clears_only_verified_scope(master,config,tmp_path):
     baseline=setup_scope(master,config,tmp_path)
     held=make_pdf(tmp_path/'all-held.pdf',rooms=('未定',))
     report=update_master(master,[held],1,broad(config),tmp_path,'all-held',public_baseline=baseline)
-    assert report['attached_rows']==0 and report['held_rows']==1 and report['retained_rows']==2
-    assert report['public_counts']['vacancies']==3
+    assert report['attached_rows']==0 and report['held_rows']==1 and report['retained_rows']==0
+    assert report['public_counts']['vacancies']==1
 
 
 def test_same_company_duplicates_are_audited_once_and_conflicting_offers_are_held(master,config,tmp_path):
@@ -54,8 +54,8 @@ def test_same_company_duplicates_are_audited_once_and_conflicting_offers_are_hel
         conn.execute("UPDATE buildings SET availability_raw='昔の確認済み',structure='確認済み構造' WHERE canonical_name='架空テストマンション'")
     b=make_pdf(tmp_path/'b.pdf',rooms=('101',),rent='6万円')
     r=update_master(master,[a,b],2,broad(config),tmp_path,'conflict',public_baseline=baseline)
-    assert r['attached_rows']==0 and r['held_rows']==2 and r['retained_rows']==1
-    assert r['public_counts']['vacancies']==2
+    assert r['attached_rows']==0 and r['held_rows']==2 and r['retained_rows']==0
+    assert r['public_counts']['vacancies']==1
     with readonly(tmp_path/'public.sqlite3') as conn:
         assert conn.execute("SELECT availability_raw,structure FROM buildings WHERE canonical_name='架空テストマンション'").fetchone()==('昔の確認済み','確認済み構造')
 
@@ -95,7 +95,7 @@ def test_confirmed_review_reused_and_explicit_block_overrides_auto_alias(master,
     assert r['attached_rows']==2 and r['held_rows']==0
     with connect(master) as conn:confirm_review(conn,key,'block',building,'101','synthetic-reviewer')
     r=update_master(master,[changed,another],2,broad(config),tmp_path,'blocked-name',public_baseline=baseline)
-    assert r['attached_rows']==1 and r['held_rows']==1 and r['retained_rows']==1
+    assert r['attached_rows']==1 and r['held_rows']==1 and r['retained_rows']==0
 
 
 def test_literal_leading_zero_rooms_stay_distinct(master,config,tmp_path):
@@ -111,7 +111,7 @@ def test_building_blocks_and_unrelated_names_at_same_address_do_not_auto_merge(m
         conn.execute("UPDATE buildings SET canonical_name='架空A棟' WHERE canonical_name='架空テストマンション'")
     pdf=make_pdf(tmp_path/'block-b.pdf',building='架空B棟',rooms=('101',))
     r=update_master(master,[pdf],1,broad(config),tmp_path,'block-b',public_baseline=baseline)
-    assert r['attached_rows']==0 and r['held_rows']==1 and r['retained_rows']==1
+    assert r['attached_rows']==0 and r['held_rows']==1 and r['retained_rows']==0
 
 
 def test_individual_invalid_terms_are_tracked_without_stopping_good_rows(master,config,tmp_path):
@@ -119,21 +119,21 @@ def test_individual_invalid_terms_are_tracked_without_stopping_good_rows(master,
     a=make_pdf(tmp_path/'normal.pdf',rooms=('101',))
     b=make_pdf(tmp_path/'invalid.pdf',rooms=('102',),rent='0円')
     r=update_master(master,[a,b],2,broad(config),tmp_path,'bad-terms',public_baseline=baseline)
-    assert r['attached_rows']==1 and r['anomaly_rows']==1 and r['retained_rows']==1
+    assert r['attached_rows']==1 and r['anomaly_rows']==1 and r['retained_rows']==0
     assert sum(r['row_counts'].values())==2
 
 
-def test_isolated_scope_error_is_private_and_previous_room_is_retained(master,config,tmp_path):
+def test_isolated_scope_error_is_private_and_previous_room_expires(master,config,tmp_path):
     baseline=setup_scope(master,config,tmp_path)
     good=make_pdf(tmp_path/'good.pdf',rooms=('101',),rent='6万円')
     bad=make_pdf(tmp_path/'bad.pdf',address='福岡県福岡市中央区天神1-1-1',rooms=('102',))
     result=update_master(master,[good,bad],2,broad(config),tmp_path,'address-partial',public_baseline=baseline)
     assert result['attached_rows']==1 and result['anomaly_rows']==1
-    assert result['retained_rows']==1
+    assert result['retained_rows']==0
     with readonly(master) as conn:
         row=conn.execute("SELECT classification,reason FROM cloud_collection_rows WHERE ingest_run_id=? AND room_raw='102'",(result['ingest_run_id'],)).fetchone()
         assert tuple(row)==('anomaly','invalid_scope_address')
-    assert result['public_counts']['vacancies']==3
+    assert result['public_counts']['vacancies']==2
 
 
 def test_widespread_scope_errors_stop_the_company(master,config,tmp_path):

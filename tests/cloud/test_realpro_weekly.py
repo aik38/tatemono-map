@@ -104,3 +104,14 @@ def test_download_callbacks_are_compatible_with_playwright_and_removed(tmp_path,
     assert preserved == [path]
     assert evidence['expected_rows'] == 2 and evidence['pdf_pages'] == 1
     assert not page.handlers and not context.handlers
+
+
+def test_pages_delay_is_not_an_integration_failure(monkeypatch):
+    from tatemono_map.cloud.realpro_weekly import verify_web
+    calls = []
+    def delayed(request, timeout):
+        calls.append(timeout)
+        raise TimeoutError
+    monkeypatch.setattr("urllib.request.urlopen", delayed)
+    assert verify_web({"run_id": "r"})["status"] == "pending_pages_verification"
+    assert calls == [5]
