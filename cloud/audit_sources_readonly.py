@@ -257,8 +257,13 @@ def audit():
 
             public_ids = {str(r[0]) for r in public.execute("SELECT building_key FROM building_summaries")}
             rendered = {str(x) for x in rendered_ids(public_path)}
-            web_rows = verify_site(marker)
-            web_by_id = {str(row["id"]): row for row in web_rows}
+            web_rows = None
+            web_error = None
+            try:
+                web_rows = verify_site(marker, attempts=2)
+            except Exception as exc:
+                web_error = str(exc) if isinstance(exc, ValueError) and re.fullmatch(r"[a-z0-9_:]+", str(exc)) else type(exc).__name__
+            web_by_id = {str(row["id"]): row for row in (web_rows or [])}
 
             source_specs = [
                 ("Ulucks", "ulucks", "ulucks"),
@@ -275,6 +280,8 @@ def audit():
                 priority = priorities.get(source_kind)
                 source_runs[label].update(current)
                 source_runs[label]["rental_source_priority_rank"] = priority
+                if web_rows is None:
+                    checks.update(web_json_missing_buildings=None, web_json_summary_mismatches=None, public_db_and_web_match=False)
                 source_runs[label].update(checks)
                 source_runs[label]["effective_current_snapshot_rows_selected"] = len(effective_current)
                 source_runs[label]["effective_retained_rows_selected"] = len(selected) - len(effective_current)
@@ -282,6 +289,50 @@ def audit():
                     0, current["current_snapshot_rows"] - len(effective_current)
                 )
                 rental_results[label] = source_runs[label]
+
+            # Count the exact target-cycle retention ledger, then intersect with
+            # the existing publication selector and rendered IDs. Never equate
+            # retained ledger rows with published vacancies.
+            target = os.environ.get("TATEMONO_AUDIT_TARGET_THURSDAY")
+            if target:
+                from datetime import date, timedelta
+                following = (date.fromisoformat(target) + timedelta(days=1)).isoformat()
+                ledger = master.execute("""
+                    SELECT h.listing_key,h.scope_key,h.ingest_run_id,
+                           h.review_evidence_id,c.classification,c.reason,
+                           CASE WHEN s.ingest_run_id IS NULL THEN 0 ELSE 1 END
+                    FROM cloud_retained_listings h
+                    JOIN ingest_runs i ON i.id=h.ingest_run_id
+                    JOIN listings l ON l.listing_key=h.listing_key
+                    LEFT JOIN current_ingest_snapshots s
+                      ON s.source=h.scope_key AND s.ingest_run_id=h.ingest_run_id
+                    LEFT JOIN cloud_collection_rows c
+                      ON c.ingest_run_id=h.ingest_run_id AND c.evidence_id=h.review_evidence_id
+                    WHERE l.source_kind='realpro'
+                      AND julianday(i.started_at)>=julianday(?)
+                      AND julianday(i.started_at)<julianday(?)
+                    """, (target+"T00:00:00+09:00", following+"T00:00:00+09:00")).fetchall()
+                selected = {r["listing_key"]: r for r in effective_by_kind["realpro"]}
+                all_keys = {r[0] for r in ledger}
+                active_keys = {r[0] for r in ledger if r[6]}
+                selected_keys = active_keys & selected.keys()
+                visible_keys = {k for k in selected_keys
+                                if str(selected[k]["building_key"]) in public_ids and str(selected[k]["building_key"]) in rendered}
+                by_reason = defaultdict(int)
+                for item in ledger:
+                    by_reason[str(item[4] or "no_matching_review_row") + ":" + str(item[5] or item[3] or "unknown")] += 1
+                # Report only aggregate reason codes, never private row identifiers.
+                reason_counts = {k:v for k,v in by_reason.items() if re.fullmatch(r"[a-zA-Z0-9_:-]+", k) and len(k)<100}
+                source_runs["RealPro"]["target_cycle_retention"] = {
+                    "target_thursday_jst": target, "ledger_rows": len(ledger),
+                    "distinct_listing_keys": len(all_keys),
+                    "still_active_distinct_listings": len(active_keys),
+                    "effective_selected_distinct_listings": len(selected_keys),
+                    "rendered_public_distinct_listings": len(visible_keys),
+                    "verified_web_distinct_listings": len(visible_keys) if web_rows is not None and source_runs["RealPro"]["public_db_and_web_match"] else None,
+                    "reason_counts": reason_counts,
+                    "reason_counts_unclassified": len(ledger)-sum(reason_counts.values()),
+                }
 
             # Mansion Review sale data has its own current-scope ownership ledger and is not subject to rental priority.
             mr_sale_buildings = set()
@@ -365,6 +416,9 @@ def audit():
                 "public_db_and_web_sale_match": sale_db_mismatches == 0 and sale_web_mismatches == 0,
             }
 
+            if web_rows is None:
+                mr_sale.update(web_json_missing_sale_buildings=None, web_json_sale_summary_mismatches=None, public_db_and_web_sale_match=False)
+
         overall = "success" if all(
             rental_results[label]["public_db_and_web_match"] for label in rental_results
         ) and mr_sale["public_db_and_web_sale_match"] else "attention_required"
@@ -385,11 +439,12 @@ def audit():
             "public_integrity": public_integrity,
             "public_counts": public_counts,
             "production_web": {
-                "status": "verified",
-                "release_run_id": marker["run_id"],
-                "public_sha256": marker["public_sha256"],
-                "web_building_count": len(web_rows),
-                "detail_pages_verified": min(3, len(marker.get("proof") or [])),
+                "status": "verified" if web_rows is not None else "unverified",
+                "release_run_id": marker["run_id"] if web_rows is not None else None,
+                "public_sha256": marker["public_sha256"] if web_rows is not None else None,
+                "web_building_count": len(web_rows) if web_rows is not None else None,
+                "detail_pages_verified": min(3, len(marker.get("proof") or [])) if web_rows is not None else None,
+                "error_class": web_error,
             },
             "sources": rental_results,
             "mansion_review_sale": mr_sale,
@@ -406,6 +461,7 @@ if __name__ == "__main__":
         print("TATEMONO_SOURCE_PUBLICATION_AUDIT_JSON=" + json.dumps({
             "schema": 1, "mode": "read_only", "overall": "unconfirmed",
             "error_class": type(exc).__name__,
-            "error_code": str(exc)[:120] if str(exc) else type(exc).__name__,
+            "scheduled_audit_thursday_jst": os.environ.get("TATEMONO_AUDIT_TARGET_THURSDAY"),
+            "error_code": str(exc) if isinstance(exc, ValueError) and re.fullmatch(r"[a-z0-9_:]+", str(exc)) else type(exc).__name__,
         }, ensure_ascii=False), flush=True)
         raise

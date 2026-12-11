@@ -74,13 +74,16 @@ def verify_site(expected: dict, attempts: int = 10, interval: int = 15):
             actual = get_json("cloud_release.json", expected["run_id"])
             if actual["run_id"] != expected["run_id"] or actual["public_sha256"] != expected["public_sha256"]:
                 raise ValueError("production_release_marker_not_updated")
+            if expected.get("counts") is not None and actual.get("counts") != expected["counts"]:
+                raise ValueError("production_release_counts_mismatch")
             rows = get_json("data/buildings.json", expected["run_id"])
             compare(expected, rows)
             verify_detail_pages(expected, rows)
             return rows
-        except Exception:
+        except Exception as exc:
             if attempt + 1 == attempts:
-                raise ValueError("production_release_verification_failed") from None
+                code = str(exc) if isinstance(exc, ValueError) and re.fullmatch(r"(?:production_|public_|updated_|release_)[a-z0-9_]+", str(exc)) else type(exc).__name__
+                raise ValueError("production_release_verification_failed:" + code) from None
             time.sleep(interval)
 
 

@@ -16,3 +16,10 @@ def test_production_detail_checks_real_displayed_rent_and_vacancy(monkeypatch):
     body=body.replace('55,000','99,000')
     with pytest.raises(ValueError,match='rental_terms_mismatch'):
         verify.verify_detail_pages(marker,[row])
+
+
+def test_production_failure_preserves_safe_reason(monkeypatch):
+    marker = {"run_id": "run", "public_sha256": "sha", "counts": {"vacancies": 12}}
+    monkeypatch.setattr(verify, "get_json", lambda *_: {"run_id": "run", "public_sha256": "sha", "counts": {"vacancies": 50}})
+    with pytest.raises(ValueError, match="production_release_verification_failed:production_release_counts_mismatch"):
+        verify.verify_site(marker, attempts=1)

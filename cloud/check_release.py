@@ -22,6 +22,12 @@ def main():
                 with urlopen(request, timeout=30) as response:
                     live = json.load(response)
                 build = live.get("run_id") != head["run_id"] or live.get("public_sha256") != head["public"]["sha256"]
+                if not build:
+                    from tatemono_map.cloud.verify_public import verify_site
+                    expected = {**live, "proof": head["report"]["proof"], "counts": head["report"]["public_counts"]}
+                    build = True
+                    verify_site(expected, attempts=1)
+                    build = False
             except Exception:
                 pass  # missing production marker requires the first cloud publish
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:

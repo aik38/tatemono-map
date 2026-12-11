@@ -14,7 +14,7 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       contents: write
       id-token: write
@@ -67,6 +67,7 @@ jobs:
 
           start = dt.datetime.combine(target, dt.time.min, JST)
           end = start + dt.timedelta(days=1)
+          log_end = min(now, start + dt.timedelta(days=7))
 
           jobs = {
               "Ulucks": ("tatemono-collection-poc", "tatemono-ulucks-weekly"),
@@ -121,12 +122,18 @@ jobs:
                   "executions": [],
               }
               try:
-                  if label == "Ulucks":
-                      rows = gcloud_json([
+                  execution_rows = None
+                  try:
+                      execution_rows = gcloud_json([
                           "run", "jobs", "executions", "list",
                           "--job", job_name, "--region", region, "--limit=100",
                       ])
-                      for row in rows:
+                  except RuntimeError as exc:
+                      if label == "Ulucks" or "PERMISSION_DENIED" not in str(exc):
+                          raise
+                  if execution_rows is not None:
+                      entry["count_origin"] = "cloud_run_api"
+                      for row in execution_rows:
                           metadata = row.get("metadata") or {}
                           status = row.get("status") or {}
                           start_raw = status.get("startTime") or metadata.get("creationTimestamp")
@@ -202,10 +209,30 @@ jobs:
                               continue
                           grouped.setdefault(execution_name, []).append(row)
 
+                      entry["count_origin"] = "log_inferred_not_api_task_counts"
                       entry["log_entry_count"] = len(rows)
+                      entry["discovery_log_limit_reached"] = len(rows) == 1000
                       entry["unattributed_log_entries"] = unattributed
+                      followup_end = log_end.astimezone(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
                       for execution_name, log_rows in grouped.items():
-                          log_rows.sort(key=lambda x: x.get("timestamp") or "")
+                          # Query the exact Thursday execution beyond midnight; terminal markers
+                          # must not be lost behind the first 1000 collection log entries.
+                          if not re.fullmatch(r"[a-z0-9-]+", execution_name):
+                              continue
+                          terminal_filter = (
+                              'resource.type="cloud_run_job" '
+                              f'AND resource.labels.job_name="{job_name}" '
+                              f'AND labels."run.googleapis.com/execution_name"="{execution_name}" '
+                              f'AND timestamp>="{start_utc}" AND timestamp<"{followup_end}" '
+                              'AND (textPayload:"Container called exit(" OR jsonPayload.status="failed" '
+                              'OR jsonPayload.status="success" OR jsonPayload.status="succeeded" '
+                              'OR jsonPayload.status="completed")'
+                          )
+                          tail = gcloud_json(["logging", "read", terminal_filter, "--limit=1000", "--order=desc"])
+                          unique = {}
+                          for item in log_rows + tail:
+                              unique[(item.get("logName"), item.get("insertId"), item.get("timestamp"), str(item.get("textPayload") or item.get("jsonPayload")))] = item
+                          log_rows = sorted(unique.values(), key=lambda x: x.get("timestamp") or "")
                           first_raw = next((x.get("timestamp") for x in log_rows if x.get("timestamp")), None)
                           status_values = set()
                           code_values = set()
@@ -371,6 +398,7 @@ jobs:
           import pathlib
           import re
           import subprocess
+          import time
           import zlib
 
           started = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -396,7 +424,10 @@ jobs:
                   env_updates.append(variable + "=" + value)
           source = pathlib.Path("cloud/audit_sources_readonly.py").read_bytes()
           payload = base64.b64encode(zlib.compress(source, 9)).decode("ascii")
-          wrapper = "exec(__import__('zlib').decompress(__import__('base64').b64decode('" + payload + "')))"
+          wrapper = ("import json,os,base64,zlib\n"
+                     "try:\n exec(compile(zlib.decompress(base64.b64decode(" + repr(payload) + ")), 'audit_sources_readonly.py', 'exec'), {'__name__':'__main__'})\n"
+                     "except Exception as exc:\n print('TATEMONO_SOURCE_PUBLICATION_AUDIT_JSON='+json.dumps({'schema':1,'mode':'read_only','overall':'unconfirmed','error_class':type(exc).__name__,'scheduled_audit_thursday_jst':os.environ.get('TATEMONO_AUDIT_TARGET_THURSDAY')}),flush=True)\n raise SystemExit(1)")
+          assert "~" not in wrapper
 
           command_exit = None
           execution_name = None
@@ -406,8 +437,8 @@ jobs:
                   "gcloud", "run", "jobs", "execute", "tatemono-collection-poc",
                   "--project=" + os.environ["GCP_PROJECT_ID"],
                   "--region=" + os.environ["GCP_REGION"],
-                  "--args=-c," + wrapper,
-                  "--update-env-vars=" + ",".join(env_updates),
+                  "--args=^~^-c~" + wrapper,
+                  "--update-env-vars=^~^" + "~".join(env_updates),
                   "--tasks=1", "--task-timeout=900s", "--wait", "--format=json", "--quiet",
               ], capture_output=True, text=True, timeout=1000)
               command_exit = result.returncode
@@ -464,9 +495,16 @@ jobs:
                           continue
               return None, "AUDIT_LOG_MARKER_NOT_FOUND"
 
-          source_report, log_error = read_audit_log(execution_name)
-          if source_report is None and execution_name:
-              source_report, log_error = read_audit_log(None)
+          # Cloud Logging delivery is asynchronous; keep the exact execution correlation.
+          source_report, log_error = None, None
+          for attempt in range(6):
+              source_report, log_error = read_audit_log(execution_name)
+              if source_report is not None:
+                  if source_report.get("scheduled_audit_thursday_jst") == target_date:
+                      break
+                  source_report, log_error = None, "AUDIT_TARGET_MISMATCH"
+              if attempt < 5:
+                  time.sleep(5)
           if source_report is None:
               source_report = {
                   "schema": 1,
