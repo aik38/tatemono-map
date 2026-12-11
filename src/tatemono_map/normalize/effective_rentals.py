@@ -65,9 +65,33 @@ def effective_rentals(conn, diagnostics=None):
     """).fetchall()
     has_holds = conn.execute("SELECT 1 FROM sqlite_master WHERE name='quality_listing_holds'").fetchone()
     holds = dict(conn.execute("SELECT listing_key,reason FROM quality_listing_holds WHERE resolved_at IS NULL")) if has_holds else {}
+    # A former exact unit overlap remains evidence after a verified refresh
+    # drops the unit. Only supersede dated legacy imports, never another
+    # independently verified company snapshot (including a failed week's fallback).
+    superseded = set()
+    for key, updated, snapshot in conn.execute("""
+        SELECT DISTINCT o.listing_key,l.updated_at,current.snapshot_key
+        FROM cloud_unit_overlaps o
+        JOIN current_ingest_snapshots s ON s.source=o.scope_key
+        JOIN ingest_runs current ON current.id=s.ingest_run_id
+        JOIN listings l ON l.listing_key=o.listing_key
+        JOIN ingest_runs old ON old.id=l.ingest_run_id
+        WHERE o.ingest_run_id<>s.ingest_run_id
+          AND l.ingest_run_id IN (SELECT ingest_run_id FROM current_ingest_snapshots)
+          AND (old.source='master_import' OR
+               (old.source LIKE 'realpro:batch:%' AND old.snapshot_key NOT LIKE 'verified:%'))
+          AND ((s.source LIKE 'ulucks:%' AND l.source_kind='ulucks')
+            OR (s.source LIKE 'realpro:batch:%' AND l.source_kind='realpro'
+                AND current.snapshot_key LIKE 'verified:%'))
+    """):
+        cutoff, listed = _acquisition_date(snapshot), _acquisition_date(updated)
+        if cutoff and listed and listed < cutoff:
+            superseded.add(key)
     grouped = {}
     for raw in rows:
         row = dict(raw)
+        if row['listing_key'] in superseded:
+            continue
         if row['listing_key'] in holds:
             metrics['held_legacy' if holds[row['listing_key']].startswith('legacy_') else 'held_other'] += 1
             continue
