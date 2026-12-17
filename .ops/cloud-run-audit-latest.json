@@ -3,8 +3,8 @@
   "mode": "read_only",
   "project": "tatemono-map",
   "region": "asia-northeast1",
-  "target_thursday_jst": "2026-12-10",
-  "generated_at_jst": "2026-12-11T22:51:19+09:00",
+  "target_thursday_jst": "2026-12-17",
+  "generated_at_jst": "2026-12-18T06:40:56+09:00",
   "jobs": {
     "Ulucks": {
       "job": "tatemono-collection-poc",
@@ -12,10 +12,10 @@
       "query_status": "ok",
       "executions": [
         {
-          "execution_id": "tatemono-collection-poc-ncx7b",
-          "start_jst": "2026-12-10T14:00:34+09:00",
-          "completion_jst": "2026-12-10T15:53:38+09:00",
-          "duration_seconds": 6784,
+          "execution_id": "tatemono-collection-poc-cmgch",
+          "start_jst": "2026-12-17T14:01:04+09:00",
+          "completion_jst": "2026-12-17T15:33:07+09:00",
+          "duration_seconds": 5522,
           "succeeded_count": 1,
           "failed_count": 0,
           "cancelled_count": 0,
@@ -34,26 +34,24 @@
       "query_status": "ok",
       "executions": [
         {
-          "execution_id": "tatemono-realpro-weekly-2rv8s",
-          "start_jst": "2026-12-10T14:05:35+09:00",
-          "completion_jst": "2026-12-11T05:32:38+09:00",
-          "last_log_jst": "2026-12-11T05:32:38+09:00",
-          "duration_seconds": 55623,
+          "execution_id": "tatemono-realpro-weekly-ssw5j",
+          "start_jst": "2026-12-17T14:05:21+09:00",
+          "completion_jst": "2026-12-17T18:43:05+09:00",
+          "last_log_jst": "2026-12-17T18:43:05+09:00",
+          "duration_seconds": 16664,
           "succeeded_count": 0,
           "failed_count": 1,
           "cancelled_count": 0,
           "retried_count": null,
           "task_count": null,
           "completed_condition": "False",
-          "log_entry_count": 1025,
+          "log_entry_count": 1019,
           "status_values": [
             "failed",
             "outside_fukuoka_or_no_available_regions",
             "pdf_verified"
           ],
-          "code_values": [
-            "realpro_public_web_sync_pending"
-          ],
+          "code_values": [],
           "exit_codes": [
             1
           ],
@@ -72,19 +70,20 @@
       "query_status": "ok",
       "executions": [
         {
-          "execution_id": "tatemono-mansion-weekly-9qkwj",
-          "start_jst": "2026-12-10T14:10:28+09:00",
-          "completion_jst": "2026-12-11T06:09:17+09:00",
-          "last_log_jst": "2026-12-11T06:09:17+09:00",
-          "duration_seconds": 57529,
+          "execution_id": "tatemono-mansion-weekly-sdlcf",
+          "start_jst": "2026-12-17T14:10:28+09:00",
+          "completion_jst": "2026-12-17T19:17:55+09:00",
+          "last_log_jst": "2026-12-17T19:17:59+09:00",
+          "duration_seconds": 18446,
           "succeeded_count": 1,
           "failed_count": 0,
           "cancelled_count": 0,
           "retried_count": null,
           "task_count": null,
           "completed_condition": "True",
-          "log_entry_count": 695,
+          "log_entry_count": 726,
           "status_values": [
+            "no_source_page",
             "success"
           ],
           "code_values": [],
@@ -95,7 +94,7 @@
         }
       ],
       "count_origin": "log_inferred_not_api_task_counts",
-      "log_entry_count": 590,
+      "log_entry_count": 726,
       "discovery_log_limit_reached": false,
       "unattributed_log_entries": 0,
       "result": "success"
@@ -107,7 +106,7 @@
       "state": "ENABLED",
       "schedule": "0 14 * * 4",
       "time_zone": "Asia/Tokyo",
-      "last_attempt_jst": "2026-12-10T14:00:03+09:00",
+      "last_attempt_jst": "2026-12-17T14:00:04+09:00",
       "last_attempt_status_code": null
     },
     "tatemono-realpro-weekly": {
@@ -115,7 +114,7 @@
       "state": "ENABLED",
       "schedule": "5 14 * * 4",
       "time_zone": "Asia/Tokyo",
-      "last_attempt_jst": "2026-12-10T14:05:03+09:00",
+      "last_attempt_jst": "2026-12-17T14:05:03+09:00",
       "last_attempt_status_code": null
     },
     "tatemono-mansion-weekly": {
@@ -123,7 +122,7 @@
       "state": "ENABLED",
       "schedule": "10 14 * * 4",
       "time_zone": "Asia/Tokyo",
-      "last_attempt_jst": "2026-12-10T14:10:02+09:00",
+      "last_attempt_jst": "2026-12-17T14:10:02+09:00",
       "last_attempt_status_code": null
     }
   },
@@ -133,43 +132,43 @@
   ],
   "source_publication": {
     "bucket": "tatemono-map-poc-523194690131",
-    "collection_run_id": "20261210T203312Z-9efa9f9f2318",
-    "head_generation": 1796995898786641,
+    "collection_run_id": "20261217T094316Z-3ee8d4247efd",
+    "head_generation": 1797502674846670,
     "head_integration_contract": "mansion-review-partial-v1",
-    "head_run_id": "20261211T130827Z-d432e1f659b6",
+    "head_run_id": "20261217T094316Z-3ee8d4247efd",
     "mansion_review_sale": {
-      "current_sale_buildings_from_ownership_ledger": 1373,
-      "current_sale_rows": 746,
-      "expected_sale_rows_after_publication_selection": 742,
+      "current_sale_buildings_from_ownership_ledger": 1378,
+      "current_sale_rows": 745,
+      "expected_sale_rows_after_publication_selection": 740,
       "intentionally_not_rendered_or_hidden_sale_buildings": 2,
       "public_db_and_web_sale_match": true,
       "public_db_missing_sale_summaries": 0,
       "public_db_sale_summary_mismatches": 0,
-      "visible_sale_buildings_checked": 1371,
+      "visible_sale_buildings_checked": 1376,
       "web_json_missing_sale_buildings": 0,
       "web_json_sale_summary_mismatches": 0
     },
     "master_integrity": "ok",
-    "master_sha256": "ef190b78c8821693114b420e2f0d5024cc883e5c03c06dbe8c468f38a216b36d",
+    "master_sha256": "5a6ba16f40c28f077e87a0d75a788e4d2e34838aacd33356461a53ab44c97931",
     "mode": "read_only",
     "overall": "success",
     "production_web": {
       "detail_pages_verified": 3,
       "error_class": null,
-      "public_sha256": "89398f84496565e7f93afaa132a5a5747c578cdaaa1638fc990105cd071a4d99",
-      "release_run_id": "20261211T130827Z-d432e1f659b6",
+      "public_sha256": "f32ed58d584c17ea0c557be2af4739f336f5c32a75eea74a0c06ad7febd15a98",
+      "release_run_id": "20261217T094316Z-3ee8d4247efd",
       "status": "verified",
-      "web_building_count": 9333
+      "web_building_count": 9411
     },
     "project": "tatemono-map",
     "public_counts": {
-      "building_summaries": 9333,
-      "buildings": 9333,
-      "vacancies": 12018
+      "building_summaries": 9411,
+      "buildings": 9411,
+      "vacancies": 11833
     },
     "public_integrity": "ok",
-    "public_sha256": "89398f84496565e7f93afaa132a5a5747c578cdaaa1638fc990105cd071a4d99",
-    "scheduled_audit_thursday_jst": "2026-12-10",
+    "public_sha256": "f32ed58d584c17ea0c557be2af4739f336f5c32a75eea74a0c06ad7febd15a98",
+    "scheduled_audit_thursday_jst": "2026-12-17",
     "schema": 1,
     "sources": {
       "Mansion Review": {
@@ -177,73 +176,73 @@
         "current_scope_cycles": [
           {
             "current_scopes": 33,
-            "cycle": "week-20261210",
+            "cycle": "week-20261217",
             "kind": "chintai"
           },
           {
             "current_scopes": 19,
-            "cycle": "week-20261210",
+            "cycle": "week-20261217",
             "kind": "mansion"
           }
         ],
-        "current_snapshot_buildings": 2625,
-        "current_snapshot_rows": 6123,
-        "current_snapshot_rows_not_selected_for_publication": 2064,
-        "current_snapshot_scopes_with_rows": 26,
-        "effective_buildings_selected_for_publication": 1717,
-        "effective_current_snapshot_rows_selected": 4059,
+        "current_snapshot_buildings": 2607,
+        "current_snapshot_rows": 5975,
+        "current_snapshot_rows_not_selected_for_publication": 2009,
+        "current_snapshot_scopes_with_rows": 28,
+        "effective_buildings_selected_for_publication": 1719,
+        "effective_current_snapshot_rows_selected": 3966,
         "effective_retained_rows_selected": 0,
-        "effective_rows_selected_for_publication": 4059,
-        "intentionally_not_rendered_or_hidden_buildings": 50,
-        "latest_cloud_run_execution_id": "tatemono-mansion-weekly-9qkwj",
-        "latest_cycle": "week-20261210",
-        "latest_integrated_cycle": "week-20261210",
+        "effective_rows_selected_for_publication": 3966,
+        "intentionally_not_rendered_or_hidden_buildings": 54,
+        "latest_cloud_run_execution_id": "tatemono-mansion-weekly-sdlcf",
+        "latest_cycle": "week-20261217",
+        "latest_integrated_cycle": "week-20261217",
         "latest_integration": {
           "absent_scopes": 18,
-          "attached_rows": 6869,
+          "attached_rows": 6720,
           "failed_scopes": 0,
-          "parsed_rows": 16607,
+          "parsed_rows": 16434,
           "row_counts": {
-            "accepted_existing": 6726,
-            "accepted_new": 143,
-            "anomaly": 204,
-            "held": 9534
+            "accepted_existing": 6671,
+            "accepted_new": 49,
+            "anomaly": 191,
+            "held": 9523
           },
           "successful_scopes": 52
         },
-        "latest_snapshot_finished_at": "2026-12-10 21:08:12",
+        "latest_snapshot_finished_at": "2026-12-17 10:16:50",
         "public_db_and_web_match": true,
         "public_db_missing_buildings": 0,
         "public_db_summary_mismatches": 0,
         "rental_source_priority_rank": 3,
         "verified_scope_retained_rows": 0,
-        "visible_buildings_checked": 1667,
+        "visible_buildings_checked": 1665,
         "web_json_missing_buildings": 0,
         "web_json_summary_mismatches": 0
       },
       "RealPro": {
-        "current_scope_count": 105,
-        "current_snapshot_buildings": 2977,
-        "current_snapshot_rows": 5373,
-        "current_snapshot_rows_not_selected_for_publication": 144,
-        "current_snapshot_scopes_with_rows": 91,
-        "effective_buildings_selected_for_publication": 3409,
-        "effective_current_snapshot_rows_selected": 5229,
-        "effective_retained_rows_selected": 1143,
-        "effective_rows_selected_for_publication": 6372,
-        "intentionally_not_rendered_or_hidden_buildings": 1605,
-        "latest_cloud_run_execution_id": "tatemono-realpro-weekly-2rv8s",
-        "latest_pdf_input_acquired_at": "2026-12-10T16:30:22+09:00",
-        "latest_scheduled_acquisition_cycle": "weekly-2026-12-10",
-        "latest_semantic_batch_acquired_at": "2026-12-10T16:30:22+09:00",
-        "latest_snapshot_finished_at": "2026-12-10 08:00:06",
+        "current_scope_count": 110,
+        "current_snapshot_buildings": 2844,
+        "current_snapshot_rows": 5153,
+        "current_snapshot_rows_not_selected_for_publication": 172,
+        "current_snapshot_scopes_with_rows": 90,
+        "effective_buildings_selected_for_publication": 3272,
+        "effective_current_snapshot_rows_selected": 4981,
+        "effective_retained_rows_selected": 1141,
+        "effective_rows_selected_for_publication": 6122,
+        "intentionally_not_rendered_or_hidden_buildings": 1549,
+        "latest_cloud_run_execution_id": "tatemono-realpro-weekly-ssw5j",
+        "latest_pdf_input_acquired_at": "2026-12-17T16:42:02+09:00",
+        "latest_scheduled_acquisition_cycle": "weekly-2026-12-17",
+        "latest_semantic_batch_acquired_at": "2026-12-17T16:42:02+09:00",
+        "latest_snapshot_finished_at": "2026-12-17 07:48:50",
         "public_db_and_web_match": true,
         "public_db_missing_buildings": 0,
         "public_db_summary_mismatches": 0,
         "rental_source_priority_rank": 2,
-        "stored_company_batch_scopes": 105,
+        "stored_company_batch_scopes": 110,
         "stored_pdf_companies": 111,
-        "stored_pdf_inputs": 912,
+        "stored_pdf_inputs": 1013,
         "target_cycle_retention": {
           "distinct_listing_keys": 0,
           "effective_selected_distinct_listings": 0,
@@ -252,11 +251,11 @@
           "reason_counts_unclassified": 0,
           "rendered_public_distinct_listings": 0,
           "still_active_distinct_listings": 0,
-          "target_thursday_jst": "2026-12-10",
+          "target_thursday_jst": "2026-12-17",
           "verified_web_distinct_listings": 0
         },
         "verified_scope_retained_rows": 0,
-        "visible_buildings_checked": 1804,
+        "visible_buildings_checked": 1723,
         "web_json_missing_buildings": 0,
         "web_json_summary_mismatches": 0
       },
@@ -264,50 +263,50 @@
         "current_acquisition_run_ids": [
           "20261017T224648Z-cfcacaf910f6",
           "20261126T050155Z-1548b260bbe2",
-          "20261210T050126Z-31a0af4a10ed"
+          "20261217T050144Z-d076a7f941db"
         ],
-        "current_scope_count": 66,
-        "current_snapshot_buildings": 1483,
-        "current_snapshot_rows": 3046,
+        "current_scope_count": 67,
+        "current_snapshot_buildings": 1509,
+        "current_snapshot_rows": 3118,
         "current_snapshot_rows_not_selected_for_publication": 1,
-        "current_snapshot_scopes_with_rows": 64,
-        "effective_buildings_selected_for_publication": 2049,
-        "effective_current_snapshot_rows_selected": 3045,
-        "effective_retained_rows_selected": 1603,
-        "effective_rows_selected_for_publication": 4648,
+        "current_snapshot_scopes_with_rows": 65,
+        "effective_buildings_selected_for_publication": 2062,
+        "effective_current_snapshot_rows_selected": 3117,
+        "effective_retained_rows_selected": 1601,
+        "effective_rows_selected_for_publication": 4718,
         "intentionally_not_rendered_or_hidden_buildings": 3,
-        "latest_batch_completed_companies": 64,
+        "latest_batch_completed_companies": 65,
         "latest_batch_failed_companies": 1,
-        "latest_batch_parsed_rows": 3161,
+        "latest_batch_parsed_rows": 3269,
         "latest_batch_result": {
           "company_census": {
-            "collectable_companies": 67,
+            "collectable_companies": 68,
             "listed_rows": 133,
             "other_without_route": 62,
-            "positive_count": 67,
+            "positive_count": 68,
             "prior_route_checks": 0,
             "request_required": 0,
             "unavailable_previous_ids": [],
-            "zero_without_route": 4
+            "zero_without_route": 3
           },
-          "company_count": 67,
-          "run_id": "20261210T050126Z-31a0af4a10ed"
+          "company_count": 68,
+          "run_id": "20261217T050144Z-d076a7f941db"
         },
         "latest_batch_unavailable_companies": 2,
-        "latest_cloud_run_execution_id": "tatemono-collection-poc-ncx7b",
-        "latest_scheduled_acquisition_cycle": "weekly-2026-12-10",
-        "latest_snapshot_finished_at": "2026-12-10 06:52:11",
+        "latest_cloud_run_execution_id": "tatemono-collection-poc-cmgch",
+        "latest_scheduled_acquisition_cycle": "weekly-2026-12-17",
+        "latest_snapshot_finished_at": "2026-12-17 06:31:57",
         "public_db_and_web_match": true,
         "public_db_missing_buildings": 0,
         "public_db_summary_mismatches": 0,
         "rental_source_priority_rank": 1,
         "verified_scope_retained_rows": 0,
-        "visible_buildings_checked": 2046,
+        "visible_buildings_checked": 2059,
         "web_json_missing_buildings": 0,
         "web_json_summary_mismatches": 0
       }
     },
-    "audit_execution_name": "tatemono-collection-poc-5qb2d",
+    "audit_execution_name": "tatemono-collection-poc-vfx75",
     "execution_command_exit_code": 0
   }
 }
