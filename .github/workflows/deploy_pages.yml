@@ -3,8 +3,6 @@ name: Deploy GitHub Pages
 on:
   push:
     branches: ["main"]
-  schedule:
-    - cron: '23 * * * *'
   workflow_run:
     workflows: ["Deploy Ulucks cloud collector"]
     types: [completed]
@@ -42,7 +40,9 @@ jobs:
   release_check:
     if: >-
       github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.event == 'schedule')
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.check.outputs.build }}
@@ -70,7 +70,7 @@ jobs:
         env:
           CLOUD_ENABLED: ${{ vars.CLOUD_ENABLED }}
           GCP_BUCKET: ${{ vars.GCP_BUCKET }}
-          EVENT_NAME: ${{ github.event_name }}
+          EVENT_NAME: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.event == 'schedule' && 'schedule' || github.event_name }}
         run: python cloud/check_release.py
 
   build:
