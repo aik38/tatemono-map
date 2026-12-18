@@ -2,6 +2,18 @@ name: ci
 
 on:
   pull_request:
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'cloud/**'
+      - 'requirements*.txt'
+      - 'pyproject.toml'
+      - '.dockerignore'
+      - 'cloud/Dockerfile'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/cloud_deploy.yml'
+      - '.github/workflows/deploy_pages.yml'
+      - '.github/workflows/weekly_cloud_run_audit.yml'
 
 jobs:
   test:
@@ -13,6 +25,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements*.txt
+            pyproject.toml
       - run: python -m pip install -U pip
       - run: pip install -r requirements.txt -r requirements-dev.txt -r requirements-cloud-test.txt
       - run: python -m playwright install --with-deps chromium
