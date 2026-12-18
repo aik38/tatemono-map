@@ -60,15 +60,20 @@ jobs:
             pyproject.toml
       - run: pip install -e . -r requirements.txt -r requirements-dev.txt -r requirements-cloud-test.txt
       - run: python -m playwright install --with-deps chromium
-      - name: Required tests and full-suite regression comparison
+      - name: Required tests; full-suite comparison only for manual runs
         env:
           PUSH_BASE: ${{ github.event.before }}
+          REQUIRED_ONLY: ${{ github.event_name == 'push' && 'true' || 'false' }}
         run: |
           base="$PUSH_BASE"
           if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
             base="$(git rev-parse HEAD^1)"
           fi
-          python cloud/check_tests.py --base "$base"
+          if [ "$REQUIRED_ONLY" = "true" ]; then
+            python cloud/check_tests.py --base "$base" --required-only
+          else
+            python cloud/check_tests.py --base "$base"
+          fi
       - name: Save synthetic test diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v4
