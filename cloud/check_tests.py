@@ -38,6 +38,11 @@ def run_tests(root: Path, args: list[str], output: Path, name: str):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", required=True, help="PR base SHA or previous main commit, never the candidate itself")
+    parser.add_argument(
+        "--required-only",
+        action="store_true",
+        help="Run required cloud/core tests only; skip the expensive baseline and full-suite comparison",
+    )
     args = parser.parse_args()
     root = Path.cwd().resolve()
     output = root / "work/test-comparison"
@@ -50,6 +55,16 @@ def main():
     if code or required:
         print((output / "required.log").read_text(encoding="utf-8")[-20000:])
         raise SystemExit("required cloud/core tests failed; see private work/test-comparison/required.log")
+    if args.required_only:
+        print(json.dumps({
+            "candidate_sha": candidate_sha,
+            "required_tests": "passed",
+            "full_suite_comparison": "skipped_by_design",
+        }, ensure_ascii=False, indent=2))
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as stream:
+                stream.write("Required cloud/core tests passed. Expensive full-suite baseline comparison was skipped for routine main push.\\n")
+        return
     baseline = output / "baseline"
     subprocess.run(["git", "worktree", "add", "--detach", str(baseline), base_sha], check=True, capture_output=True)
     try:
