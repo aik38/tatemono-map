@@ -10,6 +10,8 @@ on:
       - '.github/workflows/cloud_deploy.yml'
       - '.github/workflows/weekly_cloud_run_audit.yml'
       - '.github/workflows/mansion_review_checks.yml'
+      - '.github/workflows/ci.yml'
+      - 'cloud/check_tests.py'
   workflow_run:
     workflows: ["Deploy Ulucks cloud collector"]
     types: [completed]
