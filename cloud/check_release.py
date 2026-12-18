@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hourly polling bridges successful Scheduler collection to existing Pages CI."""
+"""Publish after the successful weekly Cloud Run audit; pushes still rebuild site code."""
 import json
 import os
 from urllib.request import Request, urlopen
