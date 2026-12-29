@@ -75,3 +75,10 @@ def test_leopalace_number_width_alias_is_specific_to_verified_company():
     assert not match('45056','レオパレスセンター福岡第1','レオパレスセンター福岡第１')
     assert not match('45020','レオパレスセンター福岡第2','レオパレスセンター福岡第１')
     assert not match('45020','レオパレスセンター小倉第1','レオパレスセンター福岡第１')
+
+
+def test_jey_property_width_alias_is_bound_to_verified_company():
+    match=w.pdf_company_title_matches
+    assert match('34667','JEY PROPERTY株式会社','ＪＥＹ ＰＲＯＰＥＲＴＹ株式会社')
+    assert not match('34668','JEY PROPERTY株式会社','ＪＥＹ ＰＲＯＰＥＲＴＹ株式会社')
+    assert not match('34667','JEY PROPERTY株式会社 別支店','ＪＥＹ ＰＲＯＰＥＲＴＹ株式会社')
