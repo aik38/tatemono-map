@@ -49,12 +49,14 @@ jobs:
   release_check:
     if: >-
       github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      ((github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') &&
        github.event.workflow_run.head_branch == 'main' &&
        github.event.workflow_run.event == 'schedule')
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.check.outputs.build }}
+      release_id: ${{ steps.check.outputs.release_id }}
+      public_sha256: ${{ steps.check.outputs.public_sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -79,10 +81,18 @@ jobs:
         env:
           GCP_BUCKET: ${{ vars.GCP_BUCKET }}
         run: python cloud/read_state.py
+      - name: Read completed weekly quality audit (independent of job health)
+        if: github.event_name == 'workflow_run' && vars.CLOUD_ENABLED == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ops-status
+          path: weekly-audit
+          persist-credentials: false
       - id: check
         env:
           CLOUD_ENABLED: ${{ vars.CLOUD_ENABLED }}
           GCP_BUCKET: ${{ vars.GCP_BUCKET }}
+          WEEKLY_AUDIT_PATH: weekly-audit/.ops/cloud-run-audit-latest.json
           EVENT_NAME: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.event == 'schedule' && 'schedule' || github.event_name }}
         run: python cloud/check_release.py
 
@@ -117,9 +127,18 @@ jobs:
         if: vars.CLOUD_ENABLED == 'true'
         env:
           GCP_BUCKET: ${{ vars.GCP_BUCKET }}
+          EXPECTED_RELEASE_ID: ${{ needs.release_check.outputs.release_id }}
+          EXPECTED_PUBLIC_SHA256: ${{ needs.release_check.outputs.public_sha256 }}
         run: |
           pip install -r requirements-cloud.txt
           python -m tatemono_map.cloud.fetch_public --bucket "$GCP_BUCKET"
+          python - <<'PY'
+          import json, os
+          marker = json.load(open('work/cloud_release.json'))
+          if (marker['run_id'] != os.environ['EXPECTED_RELEASE_ID'] or
+              marker['public_sha256'] != os.environ['EXPECTED_PUBLIC_SHA256']):
+              raise SystemExit('HEAD changed after release check; refusing to publish an unaudited release')
+          PY
 
       - name: Verify public DB is present and non-empty
         run: |
