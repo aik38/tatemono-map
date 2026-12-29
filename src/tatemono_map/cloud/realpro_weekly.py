@@ -234,6 +234,8 @@ def pdf_company_title_matches(company_id, actual, expected):
     observed = {
         '37100': ('APAMAN株式会社', 'ＡＰＡＭＡＮ株式会社'),
         '45020': ('レオパレスセンター福岡第1', 'レオパレスセンター福岡第１'),
+        # 2026-12-24 preserved acquisition/parse: same company and PDF SHA, one row.
+        '34667': ('JEYPROPERTY株式会社', 'ＪＥＹＰＲＯＰＥＲＴＹ株式会社'),
     }
     return observed.get(company_id) == (actual, expected)
 
