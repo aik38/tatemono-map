@@ -36,9 +36,11 @@ on:
           - default
           - mercari
 
+# The collector workflow also emits non-scheduled completion events (e.g. CI pushes).
+# These skip publication and must never cancel an active real Pages build.
 concurrency:
-  group: "pages"
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'workflow_run' && (github.event.workflow_run.event != 'schedule' || (github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.conclusion != 'failure')) && format('pages-skip-{0}', github.run_id) || 'pages' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
